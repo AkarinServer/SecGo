@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.net.wifi.WifiManager
 import io.flutter.embedding.android.FlutterActivity
@@ -116,7 +118,14 @@ class MainActivity : FlutterActivity() {
         "getHotspotEnabled" -> result.success(localHotspotReservation != null || isSystemHotspotEnabled())
         "getHotspotInfo" -> {
           val systemEnabled = isSystemHotspotEnabled()
-          val systemConfig = if (systemEnabled && localHotspotReservation == null) getSystemHotspotConfig() else null
+          Log.d("SecgoNetwork", "getHotspotInfo: systemEnabled=$systemEnabled localReservation=${localHotspotReservation != null}")
+          val systemConfig = if (systemEnabled && localHotspotReservation == null) {
+            val cfg = getSystemHotspotConfig()
+            Log.d("SecgoNetwork", "getHotspotInfo: systemConfig ssid=${cfg?.first} password=${cfg?.second?.let { "***." + it.takeLast(2) }}")
+            cfg
+          } else {
+            null
+          }
           result.success(
             mapOf(
               "enabled" to (localHotspotReservation != null || systemEnabled),
@@ -260,17 +269,28 @@ class MainActivity : FlutterActivity() {
         }
         "getMobileDataEnabled" -> {
           val enabled = try {
-            Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              tm.isDataEnabled
+            } else {
+              Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            }
           } catch (_: Exception) {
-            false
+            try {
+              Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            } catch (_: Exception) {
+              false
+            }
           }
           result.success(enabled)
         }
         "setMobileDataEnabled" -> {
           val enabled = call.argument<Boolean>("enabled") == true
           val ok = try {
-            Settings.Global.putInt(contentResolver, "mobile_data", if (enabled) 1 else 0)
-          } catch (_: Exception) {
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            setMobileDataEnabled(tm, enabled)
+          } catch (e: Exception) {
+            Log.w("SecgoNetwork", "setMobileDataEnabled failed: ${e.message}")
             false
           }
           result.success(ok)
@@ -391,34 +411,138 @@ class MainActivity : FlutterActivity() {
   }
 
   private fun getSystemHotspotConfig(): kotlin.Pair<String?, String?>? {
+    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        val m = wifiManager.javaClass.getDeclaredMethod("getSoftApConfiguration")
+        m.isAccessible = true
+        val softApConfig = m.invoke(wifiManager)
+        if (softApConfig != null) {
+          val ssidMethod = softApConfig.javaClass.getMethod("getSsid")
+          val passphraseMethod = softApConfig.javaClass.getMethod("getPassphrase")
+          val ssid = ssidMethod.invoke(softApConfig) as? String
+          val password = passphraseMethod.invoke(softApConfig) as? String
+          if (!ssid.isNullOrBlank()) {
+            return kotlin.Pair(ssid, password)
+          }
+        }
+      } catch (e: Exception) {
+        Log.w("SecgoNetwork", "getSoftApConfiguration failed: ${e.message}")
+      }
+    }
+
+    getWifiApConfiguration(wifiManager)?.let { config ->
+      if (!config.SSID.isNullOrBlank()) {
+        return kotlin.Pair(config.SSID, config.preSharedKey)
+      }
+    }
+
+    return getStoredTetheringConfig()
+  }
+
+  private fun getWifiApConfiguration(wifiManager: WifiManager): WifiConfiguration? {
     return try {
-      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
       val m = wifiManager.javaClass.getDeclaredMethod("getWifiApConfiguration")
       m.isAccessible = true
-      val config = m.invoke(wifiManager) as? WifiConfiguration ?: return null
-      kotlin.Pair(config.SSID, config.preSharedKey)
-    } catch (_: Exception) {
+      m.invoke(wifiManager) as? WifiConfiguration
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "getWifiApConfiguration failed: ${e.message}")
       null
     }
   }
 
+  private fun getStoredTetheringConfig(): kotlin.Pair<String?, String?>? {
+    val resolver = contentResolver
+    val ssidKeys = listOf("tether_wifi_ssid", "wifi_tether_ssid", "tether_ssid")
+    val ssid = ssidKeys
+      .mapNotNull { Settings.Global.getString(resolver, it)?.takeIf { it.isNotBlank() } }
+      .firstOrNull()
+    if (ssid.isNullOrBlank()) return null
+    val passwordKeys = listOf("tether_wifi_password", "tether_wifi_pass", "tether_wifi_psk", "wifi_tether_password")
+    val password = passwordKeys
+      .mapNotNull { Settings.Global.getString(resolver, it)?.takeIf { it.isNotBlank() } }
+      .firstOrNull()
+    return kotlin.Pair(ssid, password)
+  }
+
   private fun disableSystemHotspot(): Boolean {
-    return try {
-      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    val wifiConfig = getWifiApConfiguration(wifiManager)
+
+    // Try setWifiApEnabled first
+    try {
+      val m = wifiManager.javaClass.getDeclaredMethod("setWifiApEnabled", WifiConfiguration::class.java, Boolean::class.javaPrimitiveType)
+      m.isAccessible = true
+      m.invoke(wifiManager, wifiConfig, false)
+      Log.d("SecgoNetwork", "disableSystemHotspot: setWifiApEnabled succeeded")
+      return true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "disableSystemHotspot: setWifiApEnabled failed: ${e.message}")
+    }
+
+    // Try stopSoftAp
+    try {
+      val m = wifiManager.javaClass.getDeclaredMethod("stopSoftAp")
+      m.isAccessible = true
+      val result = m.invoke(wifiManager)
+      Log.d("SecgoNetwork", "disableSystemHotspot: stopSoftAp result=$result")
+      return result == true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "disableSystemHotspot: stopSoftAp failed: ${e.message}")
+    }
+
+    lastHotspotErrorMessage = "system_disable_blocked"
+    return false
+  }
+
+  private fun setMobileDataEnabled(tm: TelephonyManager, enabled: Boolean): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       try {
-        val m = wifiManager.javaClass.getDeclaredMethod("setWifiApEnabled", WifiConfiguration::class.java, Boolean::class.java)
-        m.isAccessible = true
-        m.invoke(wifiManager, null, false)
+        tm.setDataEnabled(enabled)
         true
-      } catch (_: Exception) {
-        val m = wifiManager.javaClass.getDeclaredMethod("stopSoftAp")
-        m.isAccessible = true
-        m.invoke(wifiManager)
-        true
+      } catch (e: Exception) {
+        Log.w("SecgoNetwork", "setDataEnabled(boolean) failed: ${e.message}")
+        trySetDataEnabledWithSubscription(tm, enabled)
       }
-    } catch (_: Exception) {
-      lastHotspotErrorMessage = "system_disable_blocked"
+    } else {
+      tryLegacySetDataEnabled(tm, enabled)
+    }
+  }
+
+  private fun trySetDataEnabledWithSubscription(tm: TelephonyManager, enabled: Boolean): Boolean {
+    val subId = getDefaultDataSubscriptionId() ?: return false
+    return try {
+      val method =
+        tm.javaClass.getDeclaredMethod("setDataEnabled", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+      method.isAccessible = true
+      method.invoke(tm, subId, enabled)
+      true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "setDataEnabled(subId) failed: ${e.message}")
       false
+    }
+  }
+
+  private fun tryLegacySetDataEnabled(tm: TelephonyManager, enabled: Boolean): Boolean {
+    return try {
+      val method = tm.javaClass.getDeclaredMethod("setDataEnabled", Boolean::class.java)
+      method.isAccessible = true
+      method.invoke(tm, enabled)
+      true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "legacy setDataEnabled failed: ${e.message}")
+      false
+    }
+  }
+
+  private fun getDefaultDataSubscriptionId(): Int? {
+    return try {
+      val id = SubscriptionManager.getDefaultDataSubscriptionId()
+      if (id != SubscriptionManager.INVALID_SUBSCRIPTION_ID) id else null
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "getDefaultDataSubscriptionId failed: ${e.message}")
+      null
     }
   }
 
