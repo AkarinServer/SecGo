@@ -42,16 +42,6 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
     });
   }
 
-  void _onClear() {
-    setState(() {
-      if (_editingConfirm) {
-        _confirmPin = '';
-      } else {
-        _pin = '';
-      }
-    });
-  }
-
   Future<void> _savePin() async {
     final l10n = AppLocalizations.of(context)!;
     if (_pin.isEmpty) {
@@ -146,27 +136,16 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                     ),
                     _PinKey(label: '0', onTap: () => _onKeyTap('0')),
                     _PinKey(
-                      label: l10n.clear,
+                      label: l10n.confirm,
                       color: Colors.orange,
                       textStyle: const TextStyle(
                         fontSize: 16,
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
                       ),
-                      onTap: _onClear,
+                      onTap: _savePin,
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: _savePin,
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                ),
-                child: Text(
-                  l10n.saveAndContinue,
-                  style: const TextStyle(fontSize: 20),
                 ),
               ),
             ],

@@ -8,7 +8,14 @@ import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:intl/intl.dart';
 
 class ProductListScreen extends StatefulWidget {
-  const ProductListScreen({super.key});
+  final KioskConnectionService? connectionService;
+  final KioskClientService? kioskService;
+
+  const ProductListScreen({
+    super.key,
+    this.connectionService,
+    this.kioskService,
+  });
 
   @override
   State<ProductListScreen> createState() => _ProductListScreenState();
@@ -17,14 +24,16 @@ class ProductListScreen extends StatefulWidget {
 class _ProductListScreenState extends State<ProductListScreen> {
   List<Product> _products = [];
   bool _isLoading = false;
-  final KioskConnectionService _connectionService = KioskConnectionService();
-  final KioskClientService _kioskService = KioskClientService();
+  late final KioskConnectionService _connectionService;
+  late final KioskClientService _kioskService;
   final TextEditingController _searchController = TextEditingController();
   List<Product> _filteredProducts = [];
 
   @override
   void initState() {
     super.initState();
+    _connectionService = widget.connectionService ?? KioskConnectionService();
+    _kioskService = widget.kioskService ?? KioskClientService();
     _connectionService.addListener(_onConnectionChange);
     _searchController.addListener(_onSearchChanged);
     _loadProducts();
@@ -66,6 +75,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
+      final kiosk = _connectionService.connectedKiosk;
+      if (kiosk != null) {
+        await _kioskService.syncProductsToKiosk(kiosk.ip, kiosk.port, kiosk.pin);
+      }
       final products = await DatabaseHelper.instance.getAllProducts();
       if (!mounted) return;
       setState(() {

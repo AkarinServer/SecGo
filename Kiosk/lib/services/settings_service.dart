@@ -10,6 +10,10 @@ class SettingsService {
   static const String _pendingPaymentOrderIdKey = 'pending_payment_order_id';
   static const String _homeAppPackageKey = 'home_app_package';
   static const String _homeAppLabelKey = 'home_app_label';
+  static const String _paymentDiscountFoldsKey = 'payment_discount_folds';
+  static const String _cameraBarcodeRecognitionEnabledKey =
+      'camera_barcode_recognition_enabled';
+  static const String _faceWakeupEnabledKey = 'face_wakeup_enabled';
 
   Future<void> init() async {
     await Hive.openBox(_boxName);
@@ -68,6 +72,64 @@ class SettingsService {
     final current = getPaymentQrs();
     current[key] = base64;
     await _box.put(_paymentQrsKey, current);
+  }
+
+  Map<String, double> getPaymentDiscountFolds() {
+    final v = _box.get(_paymentDiscountFoldsKey);
+    if (v is! Map) return {};
+    final result = <String, double>{};
+    for (final entry in v.entries) {
+      final key = entry.key?.toString().trim().toLowerCase();
+      if (key == null || key.isEmpty) continue;
+      final raw = entry.value;
+      double? fold;
+      if (raw is num) {
+        fold = raw.toDouble();
+      } else if (raw is String) {
+        fold = double.tryParse(raw.trim());
+      }
+      if (fold == null || !fold.isFinite || fold <= 0 || fold > 10) continue;
+      result[key] = fold;
+    }
+    return result;
+  }
+
+  double getPaymentDiscountFold(String provider) {
+    final key = provider.trim().toLowerCase();
+    if (key.isEmpty) return 10.0;
+    return getPaymentDiscountFolds()[key] ?? 10.0;
+  }
+
+  Future<void> setPaymentDiscountFold(String provider, double fold) async {
+    final key = provider.trim().toLowerCase();
+    if (key.isEmpty) return;
+    if (!fold.isFinite || fold <= 0 || fold > 10) return;
+    final current = getPaymentDiscountFolds();
+    current[key] = fold;
+    await _box.put(_paymentDiscountFoldsKey, current);
+  }
+
+  bool getCameraBarcodeRecognitionEnabled() {
+    final stored = _box.get(_cameraBarcodeRecognitionEnabledKey);
+    if (stored is bool) return stored;
+
+    // Keep upgraded installs behavior unchanged (camera recognition on),
+    // while fresh installs default to off.
+    return _box.isEmpty ? false : true;
+  }
+
+  Future<void> setCameraBarcodeRecognitionEnabled(bool enabled) async {
+    await _box.put(_cameraBarcodeRecognitionEnabledKey, enabled);
+  }
+
+  bool getFaceWakeupEnabled() {
+    final stored = _box.get(_faceWakeupEnabledKey);
+    if (stored is bool) return stored;
+    return true;
+  }
+
+  Future<void> setFaceWakeupEnabled(bool enabled) async {
+    await _box.put(_faceWakeupEnabledKey, enabled);
   }
 
   String? getDeviceId() {
@@ -129,7 +191,6 @@ class SettingsService {
     await _box.delete(_homeAppPackageKey);
     await _box.delete(_homeAppLabelKey);
   }
-
 
   Future<String> getOrCreateDeviceId() async {
     final existing = getDeviceId();

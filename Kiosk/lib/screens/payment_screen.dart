@@ -26,13 +26,44 @@ class PaymentScreen extends StatefulWidget {
     required this.onPaymentConfirmed,
   });
 
+  static bool canStartAutoConfirm({
+    required bool checkoutAutoConfirmEnabled,
+    required bool notificationListenerEnabled,
+  }) {
+    return checkoutAutoConfirmEnabled && notificationListenerEnabled;
+  }
+
+  static bool latestPaymentMatchesExpected({
+    required String packageName,
+    required String? title,
+    required String? text,
+    required String? bigText,
+    required double orderAmount,
+    required Map<String, double> providerDiscountFolds,
+  }) {
+    final combined = [title, text, bigText].whereType<String>().join(' ');
+    final parsedFen = packageName == PaymentNotificationWatchService.alipayPackage
+        ? PaymentNotificationWatchService.parseAlipaySuccessAmountFen(combined)
+        : packageName == PaymentNotificationWatchService.wechatPackage
+        ? PaymentNotificationWatchService.parseWeChatSuccessAmountFen(combined)
+        : null;
+    if (parsedFen == null) return false;
+    final expectedFen = PaymentNotificationWatchService.expectedFenForPackage(
+      orderAmount: orderAmount,
+      packageName: packageName,
+      providerDiscountFolds: providerDiscountFolds,
+    );
+    return parsedFen == expectedFen;
+  }
+
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
   final SettingsService _settingsService = SettingsService();
-  final PaymentNotificationWatchService _watchService = PaymentNotificationWatchService();
+  final PaymentNotificationWatchService _watchService =
+      PaymentNotificationWatchService();
   final AndroidNotificationListenerService _notificationListenerService =
       AndroidNotificationListenerService();
   Map<String, String> _qrs = {};
@@ -41,6 +72,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
   bool _autoConfirmStarted = false;
   bool _confirmed = false;
   bool _showPaymentSuccess = false;
+  Timer? _latestPaymentPollTimer;
+  int _lastWechatPostTime = 0;
+  int _lastAlipayPostTime = 0;
+
+  void _showAutoConfirmUnavailableHint() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Auto confirmation unavailable. Manual confirmation required.'),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -69,9 +112,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
     if (_autoConfirmStarted) return;
     _autoConfirmStarted = true;
     final enabled = await _notificationListenerService.isEnabled();
-    if (!enabled) return;
+    if (!PaymentScreen.canStartAutoConfirm(
+      checkoutAutoConfirmEnabled: widget.autoConfirmEnabled,
+      notificationListenerEnabled: enabled,
+    )) {
+      _showAutoConfirmUnavailableHint();
+      return;
+    }
     final baseline = widget.baselineKeys.toSet();
-    final alipaySnapshot = await _notificationListenerService.getActiveAlipayNotificationsSnapshot();
+    final alipaySnapshot = await _notificationListenerService
+        .getActiveAlipayNotificationsSnapshot();
     for (final n in alipaySnapshot) {
       final key = n['key'];
       final postTime = n['postTime'];
@@ -82,7 +132,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         baseline.add('$packageName|$key');
       }
     }
-    final wechatSnapshot = await _notificationListenerService.getActiveWechatNotificationsSnapshot();
+    final wechatSnapshot = await _notificationListenerService
+        .getActiveWechatNotificationsSnapshot();
     for (final n in wechatSnapshot) {
       final key = n['key'];
       final postTime = n['postTime'];
@@ -96,12 +147,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
     debugPrint(
       'PaymentScreen autoConfirm start orderId=${widget.orderId} amount=${widget.totalAmount} checkoutTimeMs=${widget.checkoutTimeMs} baselineKeys=${widget.baselineKeys.length}',
     );
+    final providerDiscountFolds = _settingsService.getPaymentDiscountFolds();
+    _startLatestPaymentFallback(providerDiscountFolds);
 
     await _watchService.start(
       orderId: widget.orderId,
       orderAmount: widget.totalAmount,
       checkoutTimeMs: widget.checkoutTimeMs,
       baselineKeys: baseline,
+      providerDiscountFolds: providerDiscountFolds,
       onMatched: () {
         if (!mounted) return;
         _confirmPayment();
@@ -109,9 +163,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
       onMismatch: (message) {
         if (!mounted) return;
         final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.amountMismatchWaiting)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.amountMismatchWaiting)));
       },
       onTimeout: () async {
         if (!mounted) return;
@@ -135,9 +189,66 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
   }
 
+  void _startLatestPaymentFallback(Map<String, double> providerDiscountFolds) {
+    _latestPaymentPollTimer?.cancel();
+    _latestPaymentPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (!mounted || _confirmed) return;
+      final latestWechat =
+          await _notificationListenerService.getLatestWechatPaymentNotification();
+      final latestAlipay =
+          await _notificationListenerService.getLatestAlipayPaymentNotification();
+      if (!mounted || _confirmed) return;
+
+      if (_tryConfirmFromLatest(
+        notification: latestWechat,
+        packageName: PaymentNotificationWatchService.wechatPackage,
+        providerDiscountFolds: providerDiscountFolds,
+      )) {
+        return;
+      }
+      _tryConfirmFromLatest(
+        notification: latestAlipay,
+        packageName: PaymentNotificationWatchService.alipayPackage,
+        providerDiscountFolds: providerDiscountFolds,
+      );
+    });
+  }
+
+  bool _tryConfirmFromLatest({
+    required Map<String, dynamic>? notification,
+    required String packageName,
+    required Map<String, double> providerDiscountFolds,
+  }) {
+    if (notification == null) return false;
+    final postTime = notification['postTime'];
+    if (postTime is! int || postTime <= widget.checkoutTimeMs) return false;
+
+    if (packageName == PaymentNotificationWatchService.wechatPackage) {
+      if (postTime <= _lastWechatPostTime) return false;
+      _lastWechatPostTime = postTime;
+    } else if (packageName == PaymentNotificationWatchService.alipayPackage) {
+      if (postTime <= _lastAlipayPostTime) return false;
+      _lastAlipayPostTime = postTime;
+    }
+
+    final matched = PaymentScreen.latestPaymentMatchesExpected(
+      packageName: packageName,
+      title: notification['title']?.toString(),
+      text: notification['text']?.toString(),
+      bigText: notification['bigText']?.toString(),
+      orderAmount: widget.totalAmount,
+      providerDiscountFolds: providerDiscountFolds,
+    );
+    if (!matched) return false;
+    _confirmPayment();
+    return true;
+  }
+
   @override
   void dispose() {
     _watchService.stop();
+    _latestPaymentPollTimer?.cancel();
+    _latestPaymentPollTimer = null;
     if (!_confirmed) {
       final pendingId = _settingsService.getPendingPaymentOrderId();
       if (pendingId == widget.orderId) {
@@ -190,9 +301,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 Navigator.pop(context);
                 _confirmPayment();
               } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n.invalidPin)),
-                );
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text(l10n.invalidPin)));
               }
             },
             child: Text(l10n.confirm),
@@ -207,16 +318,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final label = provider == 'alipay'
         ? l10n.paymentMethodAlipay
         : provider == 'wechat'
-            ? l10n.paymentMethodWechat
-            : provider;
+        ? l10n.paymentMethodWechat
+        : provider;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        Text(label, style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 12),
         GestureDetector(
           onTap: _handleAdminTap,
@@ -244,7 +352,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final theme = Theme.of(context);
     final currencyFormat = NumberFormat.currency(symbol: '¥');
     final providers = _qrs.keys.toList()..sort();
-    
+
     return Scaffold(
       // backgroundColor: Colors.black, // Use theme
       appBar: AppBar(
@@ -285,7 +393,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            l10n.totalWithAmount(currencyFormat.format(widget.totalAmount)),
+                            l10n.totalWithAmount(
+                              currencyFormat.format(widget.totalAmount),
+                            ),
                             textAlign: TextAlign.center,
                             style: theme.textTheme.headlineMedium?.copyWith(
                               fontWeight: FontWeight.bold,
@@ -323,7 +433,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check_circle, color: Colors.green, size: 96),
+                        const Icon(
+                          Icons.check_circle,
+                          color: Colors.green,
+                          size: 96,
+                        ),
                         const SizedBox(height: 16),
                         Text(
                           l10n.paymentSuccess,
@@ -336,7 +450,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         const SizedBox(height: 8),
                         Text(
                           l10n.returningHome,
-                          style: const TextStyle(color: Colors.white70, fontSize: 16),
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 16,
+                          ),
                         ),
                       ],
                     ),

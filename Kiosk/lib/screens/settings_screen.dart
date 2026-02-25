@@ -20,10 +20,16 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   late final KioskServerService _serverService;
   final TextEditingController _pinController = TextEditingController();
-  final SettingsService _settingsService = SettingsService(); // Add SettingsService
+  final TextEditingController _alipayDiscountController =
+      TextEditingController();
+  final TextEditingController _wechatDiscountController =
+      TextEditingController();
+  final SettingsService _settingsService =
+      SettingsService(); // Add SettingsService
   final AndroidLauncherService _launcherService = AndroidLauncherService();
   final AndroidNetworkService _networkService = AndroidNetworkService();
   bool _isServerRunning = false;
@@ -39,6 +45,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _hotspotPassword;
   String? _hotspotMode;
   bool _networkBusy = false;
+  bool _cameraBarcodeRecognitionEnabled = true;
+  bool _faceWakeupEnabled = true;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _networkDebounce;
 
@@ -49,6 +57,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _serverService = KioskServerService(onRestoreComplete: _onRestoreComplete);
     _homeAppPackage = _settingsService.getHomeAppPackage();
     _homeAppLabel = _settingsService.getHomeAppLabel();
+    _alipayDiscountController.text = _formatFold(
+      _settingsService.getPaymentDiscountFold('alipay'),
+    );
+    _wechatDiscountController.text = _formatFold(
+      _settingsService.getPaymentDiscountFold('wechat'),
+    );
+    _cameraBarcodeRecognitionEnabled =
+        _settingsService.getCameraBarcodeRecognitionEnabled();
+    _faceWakeupEnabled = _settingsService.getFaceWakeupEnabled();
     // Pre-fill PIN if available
     final savedPin = _settingsService.getPin();
     if (savedPin != null) {
@@ -74,6 +91,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     _serverService.stopServer();
     _pinController.dispose();
+    _alipayDiscountController.dispose();
+    _wechatDiscountController.dispose();
     super.dispose();
   }
 
@@ -148,8 +167,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                                   return ListTile(
                                     leading: const Icon(Icons.home_outlined),
                                     title: Text(l10n.launcherDefault),
-                                    trailing: selected ? const Icon(Icons.check) : null,
-                                    onTap: () => Navigator.pop(context, {'packageName': '', 'label': ''}),
+                                    trailing: selected
+                                        ? const Icon(Icons.check)
+                                        : null,
+                                    onTap: () => Navigator.pop(context, {
+                                      'packageName': '',
+                                      'label': '',
+                                    }),
                                   );
                                 }
                                 final app = filtered[index - 1];
@@ -159,8 +183,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                                 return ListTile(
                                   title: Text(label),
                                   subtitle: Text(pkg),
-                                  trailing: selected ? const Icon(Icons.check) : null,
-                                  onTap: () => Navigator.pop(context, {'packageName': pkg, 'label': label}),
+                                  trailing: selected
+                                      ? const Icon(Icons.check)
+                                      : null,
+                                  onTap: () => Navigator.pop(context, {
+                                    'packageName': pkg,
+                                    'label': label,
+                                  }),
                                 );
                               },
                             ),
@@ -214,9 +243,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (pkg != null && pkg.isNotEmpty) {
       launched = await _launcherService.openApp(pkg);
       if (!launched && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.homeAppOpenFailed(pkg))),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.homeAppOpenFailed(pkg))));
       }
     }
     if (!launched) {
@@ -244,7 +273,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           ListTile(
             leading: const Icon(Icons.apps_outlined),
             title: Text(l10n.homeAppTitle),
-            subtitle: Text(_homeAppLabel ?? _homeAppPackage ?? l10n.homeAppNotSet),
+            subtitle: Text(
+              _homeAppLabel ?? _homeAppPackage ?? l10n.homeAppNotSet,
+            ),
             onTap: _pickHomeApp,
           ),
         ],
@@ -278,8 +309,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _hotspotPassword = hotspotInfo.password;
         _mobileDataEnabled = mobile;
       });
-    } catch (_) {
-    }
+    } catch (_) {}
   }
 
   void _onNetworkChanged() {
@@ -350,8 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       } catch (_) {
         try {
           await _networkService.openHotspotSettings();
-        } catch (_) {
-        }
+        } catch (_) {}
       } finally {
         await _loadNetworkState();
         await _refreshServerStatus();
@@ -393,7 +422,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                message.isEmpty ? l10n.networkToggleFailed : l10n.hotspotFailedWithReason(message),
+                message.isEmpty
+                    ? l10n.networkToggleFailed
+                    : l10n.hotspotFailedWithReason(message),
               ),
             ),
           );
@@ -402,12 +433,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     } catch (_) {
       try {
         await _networkService.openHotspotSettings();
-      } catch (_) {
-      }
+      } catch (_) {}
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.networkToggleFailed)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.networkToggleFailed)));
       }
     } finally {
       await _loadNetworkState();
@@ -424,20 +454,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       if (!ok) {
         await _networkService.openInternetSettings();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.networkToggleFailed)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.networkToggleFailed)));
         }
       }
     } catch (_) {
       try {
         await _networkService.openInternetSettings();
-      } catch (_) {
-      }
+      } catch (_) {}
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.networkToggleFailed)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.networkToggleFailed)));
       }
     } finally {
       await _loadNetworkState();
@@ -450,11 +479,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     final l10n = AppLocalizations.of(context)!;
     final hotspotSubtitle = _hotspotMode == 'system'
         ? (_hotspotSsid != null
-            ? '${l10n.hotspotEnabledInSystemSettings}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
-            : '${l10n.hotspotEnabledInSystemSettings}\n${l10n.hotspotChangeInSystemSettings}')
+              ? '${l10n.hotspotEnabledInSystemSettings}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
+              : '${l10n.hotspotEnabledInSystemSettings}\n${l10n.hotspotChangeInSystemSettings}')
         : (_hotspotEnabled && _hotspotSsid != null
-            ? '${l10n.hotspotHint}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
-            : l10n.hotspotHint);
+              ? '${l10n.hotspotHint}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
+              : l10n.hotspotHint);
     return Card(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -482,14 +511,149 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     );
   }
 
+  String _formatFold(double fold) {
+    final s = fold.toStringAsFixed(2);
+    return s.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  Future<void> _savePaymentDiscounts() async {
+    final l10n = AppLocalizations.of(context)!;
+    final alipayFold =
+        double.tryParse(_alipayDiscountController.text.trim()) ?? 10.0;
+    final wechatFold =
+        double.tryParse(_wechatDiscountController.text.trim()) ?? 10.0;
+    final valid =
+        alipayFold > 0 &&
+        alipayFold <= 10 &&
+        wechatFold > 0 &&
+        wechatFold <= 10;
+    if (!valid) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('折扣需在 0~10 之间，例如 9.9')));
+      return;
+    }
+    await _settingsService.setPaymentDiscountFold('alipay', alipayFold);
+    await _settingsService.setPaymentDiscountFold('wechat', wechatFold);
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l10n.save)));
+  }
+
+  Widget _buildPaymentDiscountSection() {
+    final l10n = AppLocalizations.of(context)!;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              '渠道优惠',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            const Text('结算页显示原价；实收自动校验按渠道折扣计算。'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _alipayDiscountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '${l10n.paymentMethodAlipay} 折扣(折)',
+                hintText: '10',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _wechatDiscountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '${l10n.paymentMethodWechat} 折扣(折)',
+                hintText: '9.9',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: _savePaymentDiscounts,
+                child: Text(l10n.save),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setCameraBarcodeRecognition(bool enabled) async {
+    if (enabled) {
+      final status = await Permission.camera.status;
+      if (!status.isGranted) {
+        final next = await Permission.camera.request();
+        if (!next.isGranted) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('相机权限被拒绝，无法启用摄像头识别')),
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    await _settingsService.setCameraBarcodeRecognitionEnabled(enabled);
+    if (!mounted) return;
+    setState(() {
+      _cameraBarcodeRecognitionEnabled = enabled;
+    });
+  }
+
+  Future<void> _setFaceWakeupEnabled(bool enabled) async {
+    await _settingsService.setFaceWakeupEnabled(enabled);
+    if (!mounted) return;
+    setState(() {
+      _faceWakeupEnabled = enabled;
+    });
+  }
+
+  Widget _buildBarcodeRecognitionSection() {
+    return Card(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SwitchListTile(
+            value: _cameraBarcodeRecognitionEnabled,
+            onChanged: _setCameraBarcodeRecognition,
+            title: const Text('通过摄像头识别条形码'),
+            subtitle: const Text('关闭后保留相机画面，但不进行条码识别'),
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            value: _faceWakeupEnabled,
+            onChanged: _setFaceWakeupEnabled,
+            title: const Text('检测到人脸自动亮屏'),
+            subtitle: const Text('启用后检测到人脸会自动解除黑屏并重置熄屏计时'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _startServer({bool silent = false}) async {
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return;
     if (_pinController.text.length < 4) {
       if (!silent) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.pinLength)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.pinLength)));
       }
       return;
     }
@@ -502,7 +666,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
     _deviceId ??= await _settingsService.getOrCreateDeviceId();
     await _serverService.startServer(_pinController.text, deviceId: _deviceId);
-    
+
     if (mounted) {
       setState(() {
         _isLoading = false;
@@ -510,9 +674,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _updateQrData();
       });
       if (!silent && _serverService.ipAddress == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.serverNoIp)),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.serverNoIp)));
       }
     }
   }
@@ -527,54 +691,55 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Center(
-              child: _isLoading 
-                ? const CircularProgressIndicator() 
-                : _isServerRunning
+              child: _isLoading
+                  ? const CircularProgressIndicator()
+                  : _isServerRunning
                   ? SingleChildScrollView(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                        Text(
-                          l10n.kioskReadyToSync,
-                          style: TextStyle(fontSize: 24, color: Colors.green),
-                        ),
-                        const SizedBox(height: 20),
-                        if (_qrData != null)
-                          Container(
-                            color: Colors.white,
-                            padding: const EdgeInsets.all(16),
-                            child: QrImageView(
-                              data: _qrData!,
-                              size: 250,
+                          Text(
+                            l10n.kioskReadyToSync,
+                            style: TextStyle(fontSize: 24, color: Colors.green),
+                          ),
+                          const SizedBox(height: 20),
+                          if (_qrData != null)
+                            Container(
+                              color: Colors.white,
+                              padding: const EdgeInsets.all(16),
+                              child: QrImageView(data: _qrData!, size: 250),
+                            ),
+                          const SizedBox(height: 20),
+                          Text(
+                            l10n.ipAddressLabel(
+                              _serverService.ipAddress ?? '-',
+                              _serverService.port,
                             ),
                           ),
-                        const SizedBox(height: 20),
-                        Text(
-                          l10n.ipAddressLabel(
-                            _serverService.ipAddress ?? '-',
-                            _serverService.port,
+                          const SizedBox(height: 24),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 520),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildLauncherSection(),
+                                const SizedBox(height: 16),
+                                _buildNetworkSection(),
+                                const SizedBox(height: 16),
+                                _buildPaymentDiscountSection(),
+                                const SizedBox(height: 16),
+                                _buildBarcodeRecognitionSection(),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 24),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _buildLauncherSection(),
-                              const SizedBox(height: 16),
-                              _buildNetworkSection(),
-                            ],
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: () {
+                              // Restart server logic or close page
+                              Navigator.pop(context);
+                            },
+                            child: Text(l10n.close),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: () {
-                            // Restart server logic or close page
-                            Navigator.pop(context);
-                          },
-                          child: Text(l10n.close),
-                        ),
                         ],
                       ),
                     )
@@ -582,34 +747,45 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                        const Icon(Icons.error_outline, size: 60, color: Colors.red),
-                        const SizedBox(height: 20),
-                        Text(
-                          l10n.serverStartFailedTitle,
-                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          l10n.serverStartFailedMessage,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 24),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _buildLauncherSection(),
-                              const SizedBox(height: 16),
-                              _buildNetworkSection(),
-                            ],
+                          const Icon(
+                            Icons.error_outline,
+                            size: 60,
+                            color: Colors.red,
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: _startServer,
-                          child: Text(l10n.retry),
-                        ),
+                          const SizedBox(height: 20),
+                          Text(
+                            l10n.serverStartFailedTitle,
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            l10n.serverStartFailedMessage,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 24),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 520),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildLauncherSection(),
+                                const SizedBox(height: 16),
+                                _buildNetworkSection(),
+                                const SizedBox(height: 16),
+                                _buildPaymentDiscountSection(),
+                                const SizedBox(height: 16),
+                                _buildBarcodeRecognitionSection(),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: _startServer,
+                            child: Text(l10n.retry),
+                          ),
                         ],
                       ),
                     ),
@@ -626,7 +802,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check_circle, color: Colors.green, size: 96),
+                        const Icon(
+                          Icons.check_circle,
+                          color: Colors.green,
+                          size: 96,
+                        ),
                         const SizedBox(height: 16),
                         Text(
                           l10n.restoreComplete,
@@ -639,7 +819,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                         const SizedBox(height: 8),
                         Text(
                           l10n.returningHome,
-                          style: const TextStyle(color: Colors.white70, fontSize: 16),
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 16,
+                          ),
                         ),
                       ],
                     ),
