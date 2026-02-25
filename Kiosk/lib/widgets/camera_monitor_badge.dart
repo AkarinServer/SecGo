@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 class CameraMonitorBadge extends StatelessWidget {
   const CameraMonitorBadge({
     super.key,
-    this.label = '人脸唤醒',
+    this.label = '实时监控中',
   });
 
   final String label;

@@ -18,7 +18,7 @@ void main() {
       ),
     );
 
-    expect(find.text('人脸唤醒'), findsOneWidget);
+    expect(find.text('实时监控中'), findsOneWidget);
     final align = tester.widget<Align>(find.byType(Align));
     expect(align.alignment, Alignment.topCenter);
   });
