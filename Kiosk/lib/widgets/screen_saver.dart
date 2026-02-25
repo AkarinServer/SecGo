@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:kiosk/services/screen_wake_bus.dart';
 
 class ScreenSaver extends StatefulWidget {
   final Widget child;
@@ -18,17 +19,25 @@ class ScreenSaver extends StatefulWidget {
 class _ScreenSaverState extends State<ScreenSaver> {
   Timer? _timer;
   bool _isActive = false;
+  late final ScreenWakeBus _wakeBus;
 
   @override
   void initState() {
     super.initState();
+    _wakeBus = ScreenWakeBus.instance;
+    _wakeBus.addListener(_onWakeRequested);
     _resetTimer();
   }
 
   @override
   void dispose() {
+    _wakeBus.removeListener(_onWakeRequested);
     _timer?.cancel();
     super.dispose();
+  }
+
+  void _onWakeRequested() {
+    _wakeUp();
   }
 
   void _resetTimer() {

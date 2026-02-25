@@ -46,6 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   String? _hotspotMode;
   bool _networkBusy = false;
   bool _cameraBarcodeRecognitionEnabled = true;
+  bool _faceWakeupEnabled = true;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _networkDebounce;
 
@@ -64,6 +65,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
     _cameraBarcodeRecognitionEnabled =
         _settingsService.getCameraBarcodeRecognitionEnabled();
+    _faceWakeupEnabled = _settingsService.getFaceWakeupEnabled();
     // Pre-fill PIN if available
     final savedPin = _settingsService.getPin();
     if (savedPin != null) {
@@ -613,6 +615,14 @@ class _SettingsScreenState extends State<SettingsScreen>
     });
   }
 
+  Future<void> _setFaceWakeupEnabled(bool enabled) async {
+    await _settingsService.setFaceWakeupEnabled(enabled);
+    if (!mounted) return;
+    setState(() {
+      _faceWakeupEnabled = enabled;
+    });
+  }
+
   Widget _buildBarcodeRecognitionSection() {
     return Card(
       child: Column(
@@ -623,6 +633,13 @@ class _SettingsScreenState extends State<SettingsScreen>
             onChanged: _setCameraBarcodeRecognition,
             title: const Text('通过摄像头识别条形码'),
             subtitle: const Text('关闭后保留相机画面，但不进行条码识别'),
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            value: _faceWakeupEnabled,
+            onChanged: _setFaceWakeupEnabled,
+            title: const Text('检测到人脸自动亮屏'),
+            subtitle: const Text('启用后检测到人脸会自动解除黑屏并重置熄屏计时'),
           ),
         ],
       ),

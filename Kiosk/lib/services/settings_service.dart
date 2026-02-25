@@ -13,6 +13,7 @@ class SettingsService {
   static const String _paymentDiscountFoldsKey = 'payment_discount_folds';
   static const String _cameraBarcodeRecognitionEnabledKey =
       'camera_barcode_recognition_enabled';
+  static const String _faceWakeupEnabledKey = 'face_wakeup_enabled';
 
   Future<void> init() async {
     await Hive.openBox(_boxName);
@@ -119,6 +120,16 @@ class SettingsService {
 
   Future<void> setCameraBarcodeRecognitionEnabled(bool enabled) async {
     await _box.put(_cameraBarcodeRecognitionEnabledKey, enabled);
+  }
+
+  bool getFaceWakeupEnabled() {
+    final stored = _box.get(_faceWakeupEnabledKey);
+    if (stored is bool) return stored;
+    return true;
+  }
+
+  Future<void> setFaceWakeupEnabled(bool enabled) async {
+    await _box.put(_faceWakeupEnabledKey, enabled);
   }
 
   String? getDeviceId() {
