@@ -24,6 +24,7 @@ import 'package:kiosk/services/android_notification_listener_service.dart';
 import 'package:kiosk/services/scanner_keyboard_buffer.dart';
 import 'package:kiosk/services/screen_wake_bus.dart';
 import 'package:kiosk/services/settings_service.dart';
+import 'package:kiosk/services/add_success_sound_service.dart';
 import 'package:kiosk/widgets/camera_monitor_badge.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -91,6 +92,8 @@ class _MainScreenState extends State<MainScreen> {
   );
   final AndroidNotificationListenerService _notificationListenerService =
       AndroidNotificationListenerService();
+  final AddSuccessSoundService _addSuccessSoundService =
+      AddSuccessSoundService.withDefaultBackend();
 
   @override
   void initState() {
@@ -116,6 +119,7 @@ class _MainScreenState extends State<MainScreen> {
     _barcodeScanner.close();
     _faceDetector.close();
     _scannerKeyboardFocusNode.dispose();
+    unawaited(_addSuccessSoundService.dispose());
     _restoreNotifier.removeListener(_handleRestore);
     super.dispose();
   }
@@ -349,6 +353,23 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
+  void _handleAddSuccess(
+    Product product, {
+    bool showSnackBar = false,
+    Duration? snackBarDuration,
+  }) {
+    _addToCart(product);
+    unawaited(_addSuccessSoundService.play());
+    if (!showSnackBar || !mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.addedProduct(product.name)),
+        duration: snackBarDuration ?? const Duration(milliseconds: 1000),
+      ),
+    );
+  }
+
   void _removeFromCart(String barcode) {
     setState(() {
       if (_cartItems.containsKey(barcode)) {
@@ -440,18 +461,13 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _openNoBarcodePicker() async {
-    final l10n = AppLocalizations.of(context)!;
-    final messenger = ScaffoldMessenger.of(context);
     _isDialogOpen = true;
     await showDialog<void>(
       context: context,
       builder: (context) {
         return NoBarcodeProductsDialog(
           onAdd: (product) {
-            _addToCart(product);
-            messenger.showSnackBar(
-              SnackBar(content: Text(l10n.addedProduct(product.name))),
-            );
+            _handleAddSuccess(product, showSnackBar: true);
           },
         );
       },
@@ -470,17 +486,7 @@ class _MainScreenState extends State<MainScreen> {
     setState(() => _isProcessing = true);
     final product = await _db.getProduct(code);
     if (product != null) {
-      _addToCart(product);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)!.addedProduct(product.name),
-            ),
-            duration: const Duration(milliseconds: 1000),
-          ),
-        );
-      }
+      _handleAddSuccess(product, showSnackBar: true);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -815,7 +821,7 @@ class _MainScreenState extends State<MainScreen> {
                                         IconButton(
                                           icon: const Icon(Icons.add, size: 16),
                                           onPressed: () =>
-                                              _addToCart(item.product),
+                                              _handleAddSuccess(item.product),
                                         ),
                                       ],
                                     ),
@@ -869,7 +875,7 @@ class _MainScreenState extends State<MainScreen> {
                               _isDialogOpen = false;
                               _requestScannerKeyboardFocus();
                               if (product != null) {
-                                _addToCart(product);
+                                _handleAddSuccess(product);
                               }
                             },
                             icon: const Icon(
