@@ -11,6 +11,8 @@ class SettingsService {
   static const String _homeAppPackageKey = 'home_app_package';
   static const String _homeAppLabelKey = 'home_app_label';
   static const String _paymentDiscountFoldsKey = 'payment_discount_folds';
+  static const String _cameraBarcodeRecognitionEnabledKey =
+      'camera_barcode_recognition_enabled';
 
   Future<void> init() async {
     await Hive.openBox(_boxName);
@@ -104,6 +106,19 @@ class SettingsService {
     final current = getPaymentDiscountFolds();
     current[key] = fold;
     await _box.put(_paymentDiscountFoldsKey, current);
+  }
+
+  bool getCameraBarcodeRecognitionEnabled() {
+    final stored = _box.get(_cameraBarcodeRecognitionEnabledKey);
+    if (stored is bool) return stored;
+
+    // Keep upgraded installs behavior unchanged (camera recognition on),
+    // while fresh installs default to off.
+    return _box.isEmpty ? false : true;
+  }
+
+  Future<void> setCameraBarcodeRecognitionEnabled(bool enabled) async {
+    await _box.put(_cameraBarcodeRecognitionEnabledKey, enabled);
   }
 
   String? getDeviceId() {

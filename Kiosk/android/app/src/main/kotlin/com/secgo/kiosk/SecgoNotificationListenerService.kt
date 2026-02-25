@@ -1,6 +1,7 @@
 package com.secgo.kiosk
 
 import android.app.Notification
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.service.notification.NotificationListenerService
@@ -115,12 +116,14 @@ class SecgoNotificationListenerService : NotificationListenerService() {
   private fun buildNotificationJson(sbn: StatusBarNotification): JSONObject {
     val n = sbn.notification
     val extras = n.extras
+    val channelId =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.channelId else null
     val json =
       JSONObject()
         .put("package", sbn.packageName)
         .put("key", sbn.key)
         .put("id", sbn.id)
-        .put("channelId", n.channelId ?: JSONObject.NULL)
+        .put("channelId", channelId ?: JSONObject.NULL)
         .put("postTime", sbn.postTime)
         .put("when", n.`when`)
         .put("category", n.category ?: JSONObject.NULL)

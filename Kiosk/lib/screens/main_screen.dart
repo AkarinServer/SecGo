@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart'; // Add intl for date formatting
 import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/models/product.dart';
@@ -17,7 +18,9 @@ import 'package:kiosk/l10n/app_localizations.dart';
 import 'package:kiosk/config/store_config.dart';
 import 'package:kiosk/services/restore_notifier.dart';
 import 'package:kiosk/services/android_notification_listener_service.dart';
+import 'package:kiosk/services/scanner_keyboard_buffer.dart';
 import 'package:kiosk/services/settings_service.dart';
+import 'package:kiosk/widgets/camera_monitor_badge.dart';
 
 // Helper class for cart items
 class CartItem {
@@ -94,7 +97,13 @@ class _MainScreenState extends State<MainScreen> {
   final SettingsService _settingsService = SettingsService();
   final Map<String, CartItem> _cartItems = {}; // Use Map for O(1) lookups
   bool _isProcessing = false;
+  bool _isDialogOpen = false;
+  bool _cameraBarcodeRecognitionEnabled = true;
   final RestoreNotifier _restoreNotifier = RestoreNotifier.instance;
+  final FocusNode _scannerKeyboardFocusNode =
+      FocusNode(debugLabel: 'scannerKeyboardFocus');
+  final ScannerKeyboardBuffer _scannerKeyboardBuffer =
+      ScannerKeyboardBuffer(minLength: 4);
   final AndroidNotificationListenerService _notificationListenerService =
       AndroidNotificationListenerService();
   
@@ -123,8 +132,10 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
+    _loadCameraBarcodeRecognitionSetting();
     _restoreNotifier.addListener(_handleRestore);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestScannerKeyboardFocus();
       _resumePendingPaymentIfAny();
     });
   }
@@ -132,8 +143,24 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _scannerController.dispose();
+    _scannerKeyboardFocusNode.dispose();
     _restoreNotifier.removeListener(_handleRestore);
     super.dispose();
+  }
+
+  Future<void> _loadCameraBarcodeRecognitionSetting() async {
+    final enabled = _settingsService.getCameraBarcodeRecognitionEnabled();
+    if (!mounted) return;
+    setState(() {
+      _cameraBarcodeRecognitionEnabled = enabled;
+    });
+  }
+
+  void _requestScannerKeyboardFocus() {
+    if (!mounted) return;
+    if (!_scannerKeyboardFocusNode.hasFocus) {
+      _scannerKeyboardFocusNode.requestFocus();
+    }
   }
 
   double get _totalAmount => _cartItems.values.fold(0, (sum, item) => sum + item.total);
@@ -183,11 +210,14 @@ class _MainScreenState extends State<MainScreen> {
     final expected = _settingsService.getPin();
     if (expected == null || expected.isEmpty) return true;
 
+    _isDialogOpen = true;
     final result = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => PinInputDialog(expectedPin: expected),
     );
+    _isDialogOpen = false;
+    _requestScannerKeyboardFocus();
     return result ?? false;
   }
 
@@ -236,6 +266,7 @@ class _MainScreenState extends State<MainScreen> {
   Future<void> _openNoBarcodePicker() async {
     final l10n = AppLocalizations.of(context)!;
     final messenger = ScaffoldMessenger.of(context);
+    _isDialogOpen = true;
     await showDialog<void>(
       context: context,
       builder: (context) {
@@ -249,43 +280,46 @@ class _MainScreenState extends State<MainScreen> {
         );
       },
     );
+    _isDialogOpen = false;
+    _requestScannerKeyboardFocus();
+  }
+
+  Future<void> _processBarcodeCode(String rawCode) async {
+    // Only process logic if not already processing
+    if (_isProcessing) return;
+    final code = rawCode.trim();
+    if (code.length < 4) return;
+
+    debugPrint('Detected barcode: $code');
+    setState(() => _isProcessing = true);
+    final product = await _db.getProduct(code);
+    if (product != null) {
+      _addToCart(product);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.addedProduct(product.name)),
+            duration: const Duration(milliseconds: 1000),
+          ),
+        );
+      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.productNotFound(code))),
+      );
+    }
+
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (mounted) {
+      setState(() => _isProcessing = false);
+    }
   }
 
   Future<void> _handleBarcodeDetect(BarcodeCapture capture) async {
-    // Only process logic if not already processing
-    if (_isProcessing) return;
-
+    if (!_cameraBarcodeRecognitionEnabled) return;
     final List<Barcode> barcodes = capture.barcodes;
     if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
-      final String code = barcodes.first.rawValue!;
-      debugPrint('Detected barcode: $code');
-
-      setState(() => _isProcessing = true);
-      
-      // ... processing logic ...
-      final product = await _db.getProduct(code);
-      if (product != null) {
-        _addToCart(product);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context)!.addedProduct(product.name)),
-              duration: const Duration(milliseconds: 1000),
-            ),
-          );
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(AppLocalizations.of(context)!.productNotFound(code))),
-          );
-        }
-      }
-
-      await Future.delayed(const Duration(seconds: 1)); // Faster scan interval
-      if (mounted) {
-        setState(() => _isProcessing = false);
-      }
+      await _processBarcodeCode(barcodes.first.rawValue!);
     }
   }
 
@@ -311,7 +345,9 @@ class _MainScreenState extends State<MainScreen> {
       
       final BarcodeCapture? capture = await _scannerController.analyzeImage(filePath);
       
-      if (capture != null && capture.barcodes.isNotEmpty) {
+      if (capture != null &&
+          capture.barcodes.isNotEmpty &&
+          capture.barcodes.first.rawValue != null) {
         await _handleBarcodeDetect(capture);
         if (mounted) {
           final l10n = AppLocalizations.of(context)!;
@@ -335,6 +371,31 @@ class _MainScreenState extends State<MainScreen> {
         );
       }
     }
+  }
+
+  KeyEventResult _handleScannerKeyboardEvent(
+    FocusNode node,
+    KeyEvent event,
+  ) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_isDialogOpen || !mounted) return KeyEventResult.ignored;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return KeyEventResult.ignored;
+
+    final isEnter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (isEnter) {
+      final code = _scannerKeyboardBuffer.commit();
+      if (code != null) {
+        unawaited(_processBarcodeCode(code));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    _scannerKeyboardBuffer.pushCharacter(event.character);
+    return KeyEventResult.ignored;
   }
 
   Future<void> _processPayment() async {
@@ -479,8 +540,12 @@ class _MainScreenState extends State<MainScreen> {
     final currencyFormat = NumberFormat.currency(symbol: '¥'); // Or '$' based on locale
 
     return Scaffold(
-      body: Stack(
-        children: [
+      body: Focus(
+        autofocus: true,
+        focusNode: _scannerKeyboardFocusNode,
+        onKeyEvent: _handleScannerKeyboardEvent,
+        child: Stack(
+          children: [
           // Layer 1: Main UI
           Column(
             children: [
@@ -641,10 +706,13 @@ class _MainScreenState extends State<MainScreen> {
                       children: [
                         TextButton.icon(
                           onPressed: () async {
+                            _isDialogOpen = true;
                             final product = await showDialog<Product>(
                               context: context,
                               builder: (context) => const ManualBarcodeDialog(),
                             );
+                            _isDialogOpen = false;
+                            _requestScannerKeyboardFocus();
                             if (product != null) {
                               _addToCart(product);
                             }
@@ -677,6 +745,8 @@ class _MainScreenState extends State<MainScreen> {
                               MaterialPageRoute(builder: (_) => const SettingsScreen()),
                             );
                             if (!mounted) return;
+                            await _loadCameraBarcodeRecognitionSetting();
+                            _requestScannerKeyboardFocus();
                             if (result == 'reset') {
                               _clearCart();
                               setState(() => _isProcessing = false);
@@ -762,16 +832,19 @@ class _MainScreenState extends State<MainScreen> {
                         return StreamBuilder<BarcodeCapture>(
                           stream: _scannerController.barcodes,
                           builder: (context, snapshot) {
-                            if (!snapshot.hasData || snapshot.data == null) {
-                               return const SizedBox();
-                            }
-                            return IgnorePointer(
-                              child: CustomPaint(
-                                painter: BarcodeOverlayPainter(
-                                  capture: snapshot.data!,
-                                  widgetSize: Size(constraints.maxWidth, constraints.maxHeight),
-                                ),
-                              ),
+                            return Stack(
+                              children: [
+                                if (snapshot.hasData && snapshot.data != null)
+                                  IgnorePointer(
+                                    child: CustomPaint(
+                                      painter: BarcodeOverlayPainter(
+                                        capture: snapshot.data!,
+                                        widgetSize: Size(constraints.maxWidth, constraints.maxHeight),
+                                      ),
+                                    ),
+                                  ),
+                                const IgnorePointer(child: CameraMonitorBadge()),
+                              ],
                             );
                           },
                         );
@@ -782,7 +855,8 @@ class _MainScreenState extends State<MainScreen> {
               ),
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -45,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   String? _hotspotPassword;
   String? _hotspotMode;
   bool _networkBusy = false;
+  bool _cameraBarcodeRecognitionEnabled = true;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _networkDebounce;
 
@@ -61,6 +62,8 @@ class _SettingsScreenState extends State<SettingsScreen>
     _wechatDiscountController.text = _formatFold(
       _settingsService.getPaymentDiscountFold('wechat'),
     );
+    _cameraBarcodeRecognitionEnabled =
+        _settingsService.getCameraBarcodeRecognitionEnabled();
     // Pre-fill PIN if available
     final savedPin = _settingsService.getPin();
     if (savedPin != null) {
@@ -587,6 +590,45 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
   }
 
+  Future<void> _setCameraBarcodeRecognition(bool enabled) async {
+    if (enabled) {
+      final status = await Permission.camera.status;
+      if (!status.isGranted) {
+        final next = await Permission.camera.request();
+        if (!next.isGranted) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('相机权限被拒绝，无法启用摄像头识别')),
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    await _settingsService.setCameraBarcodeRecognitionEnabled(enabled);
+    if (!mounted) return;
+    setState(() {
+      _cameraBarcodeRecognitionEnabled = enabled;
+    });
+  }
+
+  Widget _buildBarcodeRecognitionSection() {
+    return Card(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SwitchListTile(
+            value: _cameraBarcodeRecognitionEnabled,
+            onChanged: _setCameraBarcodeRecognition,
+            title: const Text('通过摄像头识别条形码'),
+            subtitle: const Text('关闭后保留相机画面，但不进行条码识别'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _startServer({bool silent = false}) async {
     final l10n = AppLocalizations.of(context)!;
     if (_isLoading) return;
@@ -668,6 +710,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 _buildNetworkSection(),
                                 const SizedBox(height: 16),
                                 _buildPaymentDiscountSection(),
+                                const SizedBox(height: 16),
+                                _buildBarcodeRecognitionSection(),
                               ],
                             ),
                           ),
@@ -715,6 +759,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 _buildNetworkSection(),
                                 const SizedBox(height: 16),
                                 _buildPaymentDiscountSection(),
+                                const SizedBox(height: 16),
+                                _buildBarcodeRecognitionSection(),
                               ],
                             ),
                           ),

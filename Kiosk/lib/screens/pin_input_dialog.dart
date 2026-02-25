@@ -105,31 +105,19 @@ class _PinInputDialogState extends State<PinInputDialog> {
                     for (var i = 1; i <= 9; i++) _buildKey(i.toString()),
                     _buildBackspaceKey(),
                     _buildKey('0'),
-                    _buildActionButton(l10n.clear, Colors.orange, _onClear),
+                    _buildActionButton(l10n.confirm, Colors.orange, _onConfirm),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: _buildActionButton(
-                        l10n.cancel,
-                        Colors.grey,
-                        () => Navigator.pop(context, false),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: _buildActionButton(l10n.confirm, Colors.blue, _onConfirm),
-                    ),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: _buildActionButton(
+                  l10n.cancel,
+                  Colors.grey,
+                  () => Navigator.pop(context, false),
+                ),
               ),
             ],
           ),
