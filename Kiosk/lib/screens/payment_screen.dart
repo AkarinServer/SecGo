@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+
 import 'package:intl/intl.dart';
-import 'package:kiosk/services/payment_notification_watch_service.dart';
-import 'package:kiosk/services/android_notification_listener_service.dart';
-import 'package:kiosk/services/settings_service.dart';
-// import 'package:qr_flutter/qr_flutter.dart';
+import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
+import 'package:kiosk/models/order.dart';
+import 'package:kiosk/screens/pin_input_dialog.dart';
+import 'package:kiosk/services/android_notification_listener_service.dart';
+import 'package:kiosk/services/kiosk_audio_service.dart';
+import 'package:kiosk/services/payment_notification_watch_service.dart';
+import 'package:kiosk/services/settings_service.dart';
+import 'package:material_ui/material_ui.dart';
 
 class PaymentScreen extends StatefulWidget {
   final double totalAmount;
@@ -26,77 +30,77 @@ class PaymentScreen extends StatefulWidget {
     required this.onPaymentConfirmed,
   });
 
-  static bool canStartAutoConfirm({
-    required bool checkoutAutoConfirmEnabled,
-    required bool notificationListenerEnabled,
-  }) {
-    return checkoutAutoConfirmEnabled && notificationListenerEnabled;
-  }
-
-  static bool latestPaymentMatchesExpected({
-    required String packageName,
-    required String? title,
-    required String? text,
-    required String? bigText,
-    required double orderAmount,
-    required Map<String, double> providerDiscountFolds,
-  }) {
-    final combined = [title, text, bigText].whereType<String>().join(' ');
-    final parsedFen = packageName == PaymentNotificationWatchService.alipayPackage
-        ? PaymentNotificationWatchService.parseAlipaySuccessAmountFen(combined)
-        : packageName == PaymentNotificationWatchService.wechatPackage
-        ? PaymentNotificationWatchService.parseWeChatSuccessAmountFen(combined)
-        : null;
-    if (parsedFen == null) return false;
-    final expectedFen = PaymentNotificationWatchService.expectedFenForPackage(
-      orderAmount: orderAmount,
-      packageName: packageName,
-      providerDiscountFolds: providerDiscountFolds,
-    );
-    return parsedFen == expectedFen;
-  }
-
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
+  static const int _watchSeconds = 300;
+
   final SettingsService _settingsService = SettingsService();
-  final PaymentNotificationWatchService _watchService =
-      PaymentNotificationWatchService();
+  final DatabaseHelper _db = DatabaseHelper.instance;
+  final PaymentNotificationWatchService _watchService = PaymentNotificationWatchService();
   final AndroidNotificationListenerService _notificationListenerService =
       AndroidNotificationListenerService();
+
   Map<String, String> _qrs = {};
   bool _isLoading = true;
   int _adminTapCount = 0;
-  bool _autoConfirmStarted = false;
+  bool _autoConfirmListening = false;
   bool _confirmed = false;
   bool _showPaymentSuccess = false;
-  Timer? _latestPaymentPollTimer;
-  int _lastWechatPostTime = 0;
-  int _lastAlipayPostTime = 0;
-
-  void _showAutoConfirmUnavailableHint() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Auto confirmation unavailable. Manual confirmation required.'),
-      ),
-    );
-  }
+  int _remainingSeconds = _watchSeconds;
+  Timer? _countdownTimer;
+  String? _mismatchBanner;
 
   @override
   void initState() {
     super.initState();
     unawaited(_settingsService.setPendingPaymentOrderId(widget.orderId));
     _loadQrCode();
+    unawaited(KioskAudioService.instance.announceCheckout(widget.totalAmount));
     _startAutoConfirm();
   }
 
-  void _confirmPayment() {
+  void _startCountdown() {
+    _countdownTimer?.cancel();
+    setState(() => _remainingSeconds = _watchSeconds);
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _confirmed) {
+        timer.cancel();
+        return;
+      }
+      if (_remainingSeconds <= 1) {
+        timer.cancel();
+        setState(() => _remainingSeconds = 0);
+      } else {
+        setState(() => _remainingSeconds--);
+      }
+    });
+  }
+
+  Future<void> _confirmPayment({required bool manual}) async {
     if (_confirmed) return;
     _confirmed = true;
-    unawaited(_settingsService.setPendingPaymentOrderId(null));
+    _countdownTimer?.cancel();
+    await _watchService.stop();
+    await _settingsService.setPendingPaymentOrderId(null);
+
+    if (manual) {
+      await _db.markOrderManualConfirmed(
+        orderId: widget.orderId,
+        confirmedAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+    }
+
+    // Atomically decrement product stock for items that track inventory
+    final order = await _db.getOrderById(widget.orderId);
+    if (order != null) {
+      await _db.decrementStockForOrderItems(order.items);
+    }
+
+    unawaited(KioskAudioService.instance.announcePaymentSuccess());
+
     if (mounted) {
       setState(() => _showPaymentSuccess = true);
     }
@@ -108,148 +112,127 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
   }
 
-  Future<void> _startAutoConfirm() async {
-    if (_autoConfirmStarted) return;
-    _autoConfirmStarted = true;
+  Future<void> _startAutoConfirm({bool resetCheckoutBaseline = false}) async {
     final enabled = await _notificationListenerService.isEnabled();
-    if (!PaymentScreen.canStartAutoConfirm(
-      checkoutAutoConfirmEnabled: widget.autoConfirmEnabled,
-      notificationListenerEnabled: enabled,
-    )) {
-      _showAutoConfirmUnavailableHint();
+    if (!mounted) return;
+    if (!enabled) {
+      setState(() => _autoConfirmListening = false);
       return;
     }
+
+    final effectiveCheckoutMs =
+        resetCheckoutBaseline ? DateTime.now().millisecondsSinceEpoch : widget.checkoutTimeMs;
     final baseline = widget.baselineKeys.toSet();
-    final alipaySnapshot = await _notificationListenerService
-        .getActiveAlipayNotificationsSnapshot();
+
+    final alipaySnapshot =
+        await _notificationListenerService.getActiveAlipayNotificationsSnapshot();
     for (final n in alipaySnapshot) {
       final key = n['key'];
       final postTime = n['postTime'];
       final packageName = n['package'];
       if (packageName is! String || packageName.isEmpty) continue;
       if (key is! String || key.isEmpty) continue;
-      if (postTime is int && postTime <= widget.checkoutTimeMs) {
+      if (postTime is int && postTime <= effectiveCheckoutMs) {
         baseline.add('$packageName|$key');
       }
     }
-    final wechatSnapshot = await _notificationListenerService
-        .getActiveWechatNotificationsSnapshot();
+    final wechatSnapshot =
+        await _notificationListenerService.getActiveWechatNotificationsSnapshot();
     for (final n in wechatSnapshot) {
       final key = n['key'];
       final postTime = n['postTime'];
       final packageName = n['package'];
       if (packageName is! String || packageName.isEmpty) continue;
       if (key is! String || key.isEmpty) continue;
-      if (postTime is int && postTime <= widget.checkoutTimeMs) {
+      if (postTime is int && postTime <= effectiveCheckoutMs) {
         baseline.add('$packageName|$key');
       }
     }
-    debugPrint(
-      'PaymentScreen autoConfirm start orderId=${widget.orderId} amount=${widget.totalAmount} checkoutTimeMs=${widget.checkoutTimeMs} baselineKeys=${widget.baselineKeys.length}',
-    );
-    final providerDiscountFolds = _settingsService.getPaymentDiscountFolds();
-    _startLatestPaymentFallback(providerDiscountFolds);
+
+    if (!mounted) return;
+    setState(() {
+      _autoConfirmListening = true;
+      _mismatchBanner = null;
+    });
+    _startCountdown();
 
     await _watchService.start(
       orderId: widget.orderId,
       orderAmount: widget.totalAmount,
-      checkoutTimeMs: widget.checkoutTimeMs,
+      checkoutTimeMs: effectiveCheckoutMs,
       baselineKeys: baseline,
-      providerDiscountFolds: providerDiscountFolds,
+      timeoutDuration: const Duration(seconds: _watchSeconds),
       onMatched: () {
         if (!mounted) return;
-        _confirmPayment();
+        unawaited(_confirmPayment(manual: false));
       },
-      onMismatch: (message) {
+      onMismatch: (_) {},
+      onMismatchDetail: (event) {
         if (!mounted) return;
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.amountMismatchWaiting)));
-      },
-      onTimeout: () async {
-        if (!mounted) return;
-        final l10n = AppLocalizations.of(context)!;
-        await showDialog(
-          context: context,
-          builder: (context) {
-            return AlertDialog(
-              title: Text(l10n.paymentTimeoutTitle),
-              content: Text(l10n.paymentTimeoutContent),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(l10n.ok),
-                ),
-              ],
-            );
-          },
+        final expected = event.expectedYuan.toStringAsFixed(2);
+        final actual = event.parsedYuan.toStringAsFixed(2);
+        final diff = event.diffYuan.abs().toStringAsFixed(2);
+        final dir = event.diffYuan < 0 ? '少付' : '多付';
+        final msg = '检测到实收 ¥$actual，与应收 ¥$expected 不符（$dir ¥$diff），仍在等待正确付款…';
+        setState(() => _mismatchBanner = msg);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 5),
+          ),
         );
       },
+      onTimeout: () async {
+        if (!mounted || _confirmed) return;
+        _countdownTimer?.cancel();
+        setState(() => _autoConfirmListening = false);
+        await _db.markOrderTimeout(widget.orderId);
+        if (!mounted) return;
+
+        final l10n = AppLocalizations.of(context)!;
+        final choice = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(l10n.paymentTimeoutTitle),
+            content: Text(l10n.paymentTimeoutContent),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'back'),
+                child: const Text('返回购物车'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'admin'),
+                child: Text(l10n.adminConfirm),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, 'continue'),
+                child: const Text('继续等待 5 分钟'),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted) return;
+        if (choice == 'continue') {
+          await _db.markOrderStatus(widget.orderId, OrderStatus.pending);
+          await _startAutoConfirm(resetCheckoutBaseline: false);
+        } else if (choice == 'admin') {
+          await _showAdminPinDialog();
+        } else if (choice == 'back') {
+          Navigator.of(context).pop();
+        }
+      },
     );
-  }
-
-  void _startLatestPaymentFallback(Map<String, double> providerDiscountFolds) {
-    _latestPaymentPollTimer?.cancel();
-    _latestPaymentPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted || _confirmed) return;
-      final latestWechat =
-          await _notificationListenerService.getLatestWechatPaymentNotification();
-      final latestAlipay =
-          await _notificationListenerService.getLatestAlipayPaymentNotification();
-      if (!mounted || _confirmed) return;
-
-      if (_tryConfirmFromLatest(
-        notification: latestWechat,
-        packageName: PaymentNotificationWatchService.wechatPackage,
-        providerDiscountFolds: providerDiscountFolds,
-      )) {
-        return;
-      }
-      _tryConfirmFromLatest(
-        notification: latestAlipay,
-        packageName: PaymentNotificationWatchService.alipayPackage,
-        providerDiscountFolds: providerDiscountFolds,
-      );
-    });
-  }
-
-  bool _tryConfirmFromLatest({
-    required Map<String, dynamic>? notification,
-    required String packageName,
-    required Map<String, double> providerDiscountFolds,
-  }) {
-    if (notification == null) return false;
-    final postTime = notification['postTime'];
-    if (postTime is! int || postTime <= widget.checkoutTimeMs) return false;
-
-    if (packageName == PaymentNotificationWatchService.wechatPackage) {
-      if (postTime <= _lastWechatPostTime) return false;
-      _lastWechatPostTime = postTime;
-    } else if (packageName == PaymentNotificationWatchService.alipayPackage) {
-      if (postTime <= _lastAlipayPostTime) return false;
-      _lastAlipayPostTime = postTime;
-    }
-
-    final matched = PaymentScreen.latestPaymentMatchesExpected(
-      packageName: packageName,
-      title: notification['title']?.toString(),
-      text: notification['text']?.toString(),
-      bigText: notification['bigText']?.toString(),
-      orderAmount: widget.totalAmount,
-      providerDiscountFolds: providerDiscountFolds,
-    );
-    if (!matched) return false;
-    _confirmPayment();
-    return true;
   }
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     _watchService.stop();
-    _latestPaymentPollTimer?.cancel();
-    _latestPaymentPollTimer = null;
     if (!_confirmed) {
+      unawaited(_db.markOrderCancelled(widget.orderId));
       final pendingId = _settingsService.getPendingPaymentOrderId();
       if (pendingId == widget.orderId) {
         unawaited(_settingsService.setPendingPaymentOrderId(null));
@@ -272,77 +255,104 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _adminTapCount++;
     if (_adminTapCount >= 5) {
       _adminTapCount = 0;
-      _showAdminPinDialog();
+      unawaited(_showAdminPinDialog());
     }
   }
 
   Future<void> _showAdminPinDialog() async {
-    final l10n = AppLocalizations.of(context)!;
-    final TextEditingController pinController = TextEditingController();
-    await showDialog(
+    final expectedPin = _settingsService.getPin();
+    if (expectedPin == null || expectedPin.isEmpty) {
+      await _confirmPayment(manual: true);
+      return;
+    }
+
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.adminConfirm),
-        content: TextField(
-          controller: pinController,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: l10n.enterPin),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          TextButton(
-            onPressed: () {
-              // Hardcoded PIN for now: 1234
-              if (pinController.text == '1234') {
-                Navigator.pop(context);
-                _confirmPayment();
-              } else {
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(l10n.invalidPin)));
-              }
-            },
-            child: Text(l10n.confirm),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => PinInputDialog(expectedPin: expectedPin),
     );
+    if (ok == true && mounted) {
+      await _confirmPayment(manual: true);
+    }
+  }
+
+  String _formatCountdown(int seconds) {
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   Widget _buildQrTile(String provider, String base64Qr) {
     final l10n = AppLocalizations.of(context)!;
-    final label = provider == 'alipay'
+    final isAlipay = provider == 'alipay';
+    final isWechat = provider == 'wechat';
+    final label = isAlipay
         ? l10n.paymentMethodAlipay
-        : provider == 'wechat'
-        ? l10n.paymentMethodWechat
-        : provider;
+        : isWechat
+            ? l10n.paymentMethodWechat
+            : provider;
+    final brandColor = isAlipay
+        ? const Color(0xFF1677FF)
+        : isWechat
+            ? const Color(0xFF07C160)
+            : Theme.of(context).colorScheme.primary;
+    final brandIcon = isAlipay
+        ? Icons.account_balance_wallet_outlined
+        : isWechat
+            ? Icons.chat_bubble_outline
+            : Icons.qr_code_2;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 12),
-        GestureDetector(
-          onTap: _handleAdminTap,
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Image.memory(
-              base64Decode(base64Qr),
-              width: 220,
-              height: 220,
-              fit: BoxFit.contain,
-            ),
-          ),
+    return GestureDetector(
+      onTap: _handleAdminTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: brandColor.withValues(alpha: 0.45), width: 2),
         ),
-      ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: brandColor,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(brandIcon, color: Colors.white, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Image.memory(
+                base64Decode(base64Qr),
+                width: 230,
+                height: 230,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -354,11 +364,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final providers = _qrs.keys.toList()..sort();
 
     return Scaffold(
-      // backgroundColor: Colors.black, // Use theme
       appBar: AppBar(
         title: Text(l10n.payment),
-        // backgroundColor: Colors.black, // Use theme
-        // foregroundColor: Colors.white, // Use theme
+        actions: [
+          TextButton.icon(
+            onPressed: _showAdminPinDialog,
+            icon: const Icon(Icons.verified_user_outlined, size: 18),
+            label: Text(l10n.adminConfirm),
+          ),
+        ],
       ),
       body: Stack(
         children: [
@@ -374,7 +388,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 );
               } else {
                 content = Wrap(
-                  spacing: 24,
+                  spacing: 28,
                   runSpacing: 24,
                   alignment: WrapAlignment.center,
                   children: [
@@ -388,30 +402,78 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            l10n.totalWithAmount(
-                              currencyFormat.format(widget.totalAmount),
-                            ),
+                            currencyFormat.format(widget.totalAmount),
                             textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineMedium?.copyWith(
+                            style: theme.textTheme.displayMedium?.copyWith(
                               fontWeight: FontWeight.bold,
+                              color: Colors.red,
                             ),
                           ),
-                          const SizedBox(height: 32),
-                          content,
-                          const SizedBox(height: 24),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Text(
-                              l10n.scanQr,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: (_autoConfirmListening ? Colors.green : Colors.orange)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _autoConfirmListening ? Icons.sensors : Icons.touch_app_outlined,
+                                  size: 16,
+                                  color: _autoConfirmListening
+                                      ? Colors.green.shade700
+                                      : Colors.orange.shade800,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _autoConfirmListening
+                                      ? '自动核销监听中 · 剩余 ${_formatCountdown(_remainingSeconds)}'
+                                      : '未开启自动核销，支付后请联系管理员确认',
+                                  style: TextStyle(
+                                    color: _autoConfirmListening
+                                        ? Colors.green.shade800
+                                        : Colors.orange.shade900,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_mismatchBanner != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: Colors.orange.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.orange),
                               ),
+                              child: Text(
+                                _mismatchBanner!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.orange.shade900,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 24),
+                          content,
+                          const SizedBox(height: 20),
+                          Text(
+                            l10n.scanQr,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -425,7 +487,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           if (_showPaymentSuccess)
             Positioned.fill(
               child: Container(
-                color: Colors.black.withValues(alpha: 0.65),
+                color: Colors.black.withValues(alpha: 0.72),
                 child: Center(
                   child: AnimatedScale(
                     scale: _showPaymentSuccess ? 1 : 0.9,
@@ -433,27 +495,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.check_circle,
-                          color: Colors.green,
-                          size: 96,
-                        ),
+                        const Icon(Icons.check_circle, color: Colors.green, size: 104),
                         const SizedBox(height: 16),
                         Text(
                           l10n.paymentSuccess,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 24,
+                            fontSize: 28,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         const SizedBox(height: 8),
                         Text(
                           l10n.returningHome,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 16,
-                          ),
+                          style: const TextStyle(color: Colors.white70, fontSize: 16),
                         ),
                       ],
                     ),

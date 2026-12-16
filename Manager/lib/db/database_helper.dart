@@ -1,13 +1,14 @@
-import 'package:sqflite/sqflite.dart';
-import 'package:path/path.dart';
 import 'package:flutter/foundation.dart';
-import 'package:manager/models/product.dart';
 import 'package:manager/models/kiosk.dart';
+import 'package:manager/models/order.dart';
+import 'package:manager/models/product.dart';
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._init();
   static DatabaseHelper? _mockInstance;
-  
+
   static DatabaseHelper get instance => _mockInstance ?? _instance;
 
   @visibleForTesting
@@ -31,7 +32,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 5, // Incremented version for search fields
+      version: 6,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -48,16 +49,20 @@ class DatabaseHelper {
         size TEXT,
         type TEXT,
         pinyin TEXT,
-        initials TEXT
+        initials TEXT,
+        cost_price REAL,
+        stock INTEGER,
+        deleted INTEGER NOT NULL DEFAULT 0
       )
     ''');
-    
+
     await _createKiosksTable(db);
+    await _createOrdersCacheTable(db);
   }
 
   Future<void> _createKiosksTable(Database db) async {
     await db.execute('''
-      CREATE TABLE kiosks (
+      CREATE TABLE IF NOT EXISTS kiosks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ip TEXT NOT NULL,
         port INTEGER NOT NULL,
@@ -65,6 +70,23 @@ class DatabaseHelper {
         name TEXT,
         last_synced INTEGER,
         device_id TEXT
+      )
+    ''');
+  }
+
+  Future<void> _createOrdersCacheTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS orders_cache (
+        id TEXT PRIMARY KEY,
+        kiosk_key TEXT NOT NULL,
+        items TEXT NOT NULL,
+        total_amount REAL NOT NULL,
+        timestamp INTEGER NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'pending',
+        manual_confirmed_at_ms INTEGER,
+        alipay_notify_checked_amount INTEGER NOT NULL DEFAULT 0,
+        wechat_notify_checked_amount INTEGER NOT NULL DEFAULT 0
       )
     ''');
   }
@@ -85,6 +107,12 @@ class DatabaseHelper {
       await db.execute('ALTER TABLE products ADD COLUMN pinyin TEXT');
       await db.execute('ALTER TABLE products ADD COLUMN initials TEXT');
     }
+    if (oldVersion < 6) {
+      await db.execute('ALTER TABLE products ADD COLUMN cost_price REAL');
+      await db.execute('ALTER TABLE products ADD COLUMN stock INTEGER');
+      await db.execute('ALTER TABLE products ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
+      await _createOrdersCacheTable(db);
+    }
   }
 
   // Product Methods
@@ -97,11 +125,11 @@ class DatabaseHelper {
     );
   }
 
-  Future<Product?> getProduct(String barcode) async {
+  Future<Product?> getProduct(String barcode, {bool includeDeleted = false}) async {
     final db = await instance.database;
     final maps = await db.query(
       'products',
-      where: 'barcode = ?',
+      where: includeDeleted ? 'barcode = ?' : 'barcode = ? AND deleted = 0',
       whereArgs: [barcode],
     );
 
@@ -111,19 +139,39 @@ class DatabaseHelper {
     return null;
   }
 
-  Future<List<Product>> getAllProducts() async {
+  Future<List<Product>> getAllProducts({bool includeDeleted = false}) async {
     final db = await instance.database;
-    final maps = await db.query('products');
+    final maps = await db.query(
+      'products',
+      where: includeDeleted ? null : 'deleted = 0',
+      orderBy: 'last_updated DESC',
+    );
     return maps.map((json) => Product.fromJson(json)).toList();
   }
 
-  Future<int> deleteProduct(String barcode) async {
+  Future<List<String>> getDistinctCategories() async {
     final db = await instance.database;
-    return await db.delete(
+    final rows = await db.rawQuery(
+      "SELECT DISTINCT TRIM(type) AS t FROM products WHERE deleted = 0 AND type IS NOT NULL AND TRIM(type) != '' ORDER BY t ASC",
+    );
+    return rows.map((r) => r['t'].toString()).toList();
+  }
+
+  Future<int> softDeleteProduct(String barcode) async {
+    final db = await instance.database;
+    return await db.update(
       'products',
+      {
+        'deleted': 1,
+        'last_updated': DateTime.now().millisecondsSinceEpoch,
+      },
       where: 'barcode = ?',
       whereArgs: [barcode],
     );
+  }
+
+  Future<int> deleteProduct(String barcode) async {
+    return softDeleteProduct(barcode);
   }
 
   Future<String> getNextNoBarcodeId() async {
@@ -143,6 +191,33 @@ class DatabaseHelper {
       if (n > maxN) maxN = n;
     }
     return 'NB-${maxN + 1}';
+  }
+
+  // Orders Cache Methods (Offline analytics & history)
+  Future<void> cacheOrdersForKiosk(String kioskKey, List<Order> orders) async {
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final order in orders) {
+        batch.insert(
+          'orders_cache',
+          order.toDbMap(kioskKey),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<List<Order>> getCachedOrders({String? kioskKey}) async {
+    final db = await instance.database;
+    final rows = await db.query(
+      'orders_cache',
+      where: kioskKey != null ? 'kiosk_key = ?' : null,
+      whereArgs: kioskKey != null ? [kioskKey] : null,
+      orderBy: 'timestamp DESC',
+    );
+    return rows.map((r) => Order.fromJson(r)).toList();
   }
 
   // Kiosk Methods
@@ -185,7 +260,7 @@ class DatabaseHelper {
     final maps = await db.query('kiosks', orderBy: 'last_synced DESC');
     return maps.map((map) => Kiosk.fromMap(map)).toList();
   }
-  
+
   Future<int> deleteKiosk(int id) async {
     final db = await instance.database;
     return await db.delete('kiosks', where: 'id = ?', whereArgs: [id]);

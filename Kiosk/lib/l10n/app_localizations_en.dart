@@ -37,7 +37,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get payment => 'Payment';
 
   @override
-  String get scanQr => 'Scan QR code with your banking app';
+  String get scanQr => 'Scan QR code with WeChat Pay or Alipay';
 
   @override
   String get failedQr => 'Failed to load Payment QR';

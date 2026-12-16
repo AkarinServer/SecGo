@@ -4,6 +4,22 @@ import 'package:flutter/foundation.dart';
 import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/services/android_notification_listener_service.dart';
 
+class PaymentMismatchEvent {
+  final int expectedFen;
+  final int parsedFen;
+  final String providerPackage;
+
+  const PaymentMismatchEvent({
+    required this.expectedFen,
+    required this.parsedFen,
+    required this.providerPackage,
+  });
+
+  double get expectedYuan => expectedFen / 100.0;
+  double get parsedYuan => parsedFen / 100.0;
+  double get diffYuan => (parsedFen - expectedFen) / 100.0;
+}
+
 class PaymentNotificationWatchResult {
   final bool matched;
   final bool timedOut;
@@ -18,18 +34,18 @@ class PaymentNotificationWatchResult {
   });
 
   const PaymentNotificationWatchResult.matched()
-    : this._(matched: true, timedOut: false, amountMismatched: false);
+      : this._(matched: true, timedOut: false, amountMismatched: false);
 
   const PaymentNotificationWatchResult.timedOut()
-    : this._(matched: false, timedOut: true, amountMismatched: false);
+      : this._(matched: false, timedOut: true, amountMismatched: false);
 
   const PaymentNotificationWatchResult.amountMismatched(String text)
-    : this._(
-        matched: false,
-        timedOut: false,
-        amountMismatched: true,
-        mismatchText: text,
-      );
+      : this._(
+          matched: false,
+          timedOut: false,
+          amountMismatched: true,
+          mismatchText: text,
+        );
 }
 
 class PaymentNotificationWatchService {
@@ -39,10 +55,9 @@ class PaymentNotificationWatchService {
   PaymentNotificationWatchService({
     AndroidNotificationListenerService? androidNotificationListenerService,
     DatabaseHelper? databaseHelper,
-  }) : _notificationListenerService =
-           androidNotificationListenerService ??
-           AndroidNotificationListenerService(),
-       _db = databaseHelper ?? DatabaseHelper.instance;
+  })  : _notificationListenerService =
+            androidNotificationListenerService ?? AndroidNotificationListenerService(),
+        _db = databaseHelper ?? DatabaseHelper.instance;
 
   final AndroidNotificationListenerService _notificationListenerService;
   final DatabaseHelper _db;
@@ -68,21 +83,15 @@ class PaymentNotificationWatchService {
 
   Future<Set<String>> buildBaselineKeys() async {
     final keys = <String>{};
-    final alipaySnapshot = await _notificationListenerService
-        .getActiveAlipayNotificationsSnapshot();
-    final wechatSnapshot = await _notificationListenerService
-        .getActiveWechatNotificationsSnapshot();
+    final alipaySnapshot = await _notificationListenerService.getActiveAlipayNotificationsSnapshot();
+    final wechatSnapshot = await _notificationListenerService.getActiveWechatNotificationsSnapshot();
     for (final n in alipaySnapshot) {
       final key = n['key'];
-      if (key is String && key.isNotEmpty) {
-        keys.add(buildProviderKey(alipayPackage, key));
-      }
+      if (key is String && key.isNotEmpty) keys.add(buildProviderKey(alipayPackage, key));
     }
     for (final n in wechatSnapshot) {
       final key = n['key'];
-      if (key is String && key.isNotEmpty) {
-        keys.add(buildProviderKey(wechatPackage, key));
-      }
+      if (key is String && key.isNotEmpty) keys.add(buildProviderKey(wechatPackage, key));
     }
     return keys;
   }
@@ -92,31 +101,20 @@ class PaymentNotificationWatchService {
     required double orderAmount,
     required int checkoutTimeMs,
     required Set<String> baselineKeys,
-    Map<String, double> providerDiscountFolds = const {},
     required void Function() onMatched,
     required void Function(String message) onMismatch,
+    void Function(PaymentMismatchEvent event)? onMismatchDetail,
     required void Function() onTimeout,
+    Duration timeoutDuration = const Duration(minutes: 5),
   }) async {
     await stop();
     _active = true;
 
     final expectedFen = _amountToFen(orderAmount);
-    final expectedFenByPackage = <String, int>{
-      alipayPackage: expectedFenForPackage(
-        orderAmount: orderAmount,
-        packageName: alipayPackage,
-        providerDiscountFolds: providerDiscountFolds,
-      ),
-      wechatPackage: expectedFenForPackage(
-        orderAmount: orderAmount,
-        packageName: wechatPackage,
-        providerDiscountFolds: providerDiscountFolds,
-      ),
-    };
     debugPrint(
-      'PaymentWatch start orderId=$orderId expectedFen=$expectedFen expectedFenByPackage=$expectedFenByPackage checkoutTimeMs=$checkoutTimeMs baselineKeys=${baselineKeys.length}',
+      'PaymentWatch start orderId=$orderId expectedFen=$expectedFen checkoutTimeMs=$checkoutTimeMs baselineKeys=${baselineKeys.length}',
     );
-    _timeoutTimer = Timer(const Duration(minutes: 5), () async {
+    _timeoutTimer = Timer(timeoutDuration, () async {
       if (!_active) return;
       await stop();
       debugPrint('PaymentWatch timeout orderId=$orderId');
@@ -135,89 +133,59 @@ class PaymentNotificationWatchService {
       await _evaluateNotification(
         notification: Map<String, dynamic>.from(payload),
         expectedFen: expectedFen,
-        expectedFenByPackage: expectedFenByPackage,
         orderId: orderId,
         checkoutTimeMs: checkoutTimeMs,
         baselineKeys: baselineKeys,
         onMatched: onMatched,
         onMismatch: onMismatch,
+        onMismatchDetail: onMismatchDetail,
       );
     });
 
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (!_active) return;
-      final alipaySnapshot = await _notificationListenerService
-          .getActiveAlipayNotificationsSnapshot();
-      final wechatSnapshot = await _notificationListenerService
-          .getActiveWechatNotificationsSnapshot();
-      final latestAlipayPayment =
-          await _notificationListenerService.getLatestAlipayPaymentNotification();
-      final latestWechatPayment =
-          await _notificationListenerService.getLatestWechatPaymentNotification();
-
-      final polledNotifications = buildPolledNotifications(
-        alipaySnapshot: alipaySnapshot,
-        wechatSnapshot: wechatSnapshot,
-        latestAlipayPayment: latestAlipayPayment,
-        latestWechatPayment: latestWechatPayment,
-      );
-
-      for (final n in polledNotifications) {
+      final alipaySnapshot =
+          await _notificationListenerService.getActiveAlipayNotificationsSnapshot();
+      for (final n in alipaySnapshot) {
         if (!_active) return;
         await _evaluateNotification(
           notification: n,
           expectedFen: expectedFen,
-          expectedFenByPackage: expectedFenByPackage,
           orderId: orderId,
           checkoutTimeMs: checkoutTimeMs,
           baselineKeys: baselineKeys,
           onMatched: onMatched,
           onMismatch: onMismatch,
+          onMismatchDetail: onMismatchDetail,
+        );
+      }
+      final wechatSnapshot =
+          await _notificationListenerService.getActiveWechatNotificationsSnapshot();
+      for (final n in wechatSnapshot) {
+        if (!_active) return;
+        await _evaluateNotification(
+          notification: n,
+          expectedFen: expectedFen,
+          orderId: orderId,
+          checkoutTimeMs: checkoutTimeMs,
+          baselineKeys: baselineKeys,
+          onMatched: onMatched,
+          onMismatch: onMismatch,
+          onMismatchDetail: onMismatchDetail,
         );
       }
     });
   }
 
-  static List<Map<String, dynamic>> buildPolledNotifications({
-    required List<Map<String, dynamic>> alipaySnapshot,
-    required List<Map<String, dynamic>> wechatSnapshot,
-    required Map<String, dynamic>? latestAlipayPayment,
-    required Map<String, dynamic>? latestWechatPayment,
-  }) {
-    final result = <Map<String, dynamic>>[];
-    final dedupKeys = <String>{};
-
-    void addNotification(Map<String, dynamic>? n) {
-      if (n == null) return;
-      final pkg = n['package'];
-      final key = n['key'];
-      final postTime = n['postTime'];
-      final dedup = '$pkg|$key|$postTime';
-      if (dedupKeys.add(dedup)) {
-        result.add(n);
-      }
-    }
-
-    for (final n in alipaySnapshot) {
-      addNotification(n);
-    }
-    for (final n in wechatSnapshot) {
-      addNotification(n);
-    }
-    addNotification(latestAlipayPayment);
-    addNotification(latestWechatPayment);
-    return result;
-  }
-
   Future<void> _evaluateNotification({
     required Map<String, dynamic> notification,
     required int expectedFen,
-    required Map<String, int> expectedFenByPackage,
     required String orderId,
     required int checkoutTimeMs,
     required Set<String> baselineKeys,
     required void Function() onMatched,
     required void Function(String message) onMismatch,
+    void Function(PaymentMismatchEvent event)? onMismatchDetail,
   }) async {
     if (!_active) return;
     final packageName = notification['package'];
@@ -227,6 +195,7 @@ class PaymentNotificationWatchService {
     final key = notification['key'];
     if (key is! String || key.isEmpty) return;
     final providerKey = buildProviderKey(providerPackage, key);
+    if (baselineKeys.contains(providerKey)) return;
 
     final postTime = notification['postTime'];
     if (postTime is! int) return;
@@ -252,14 +221,17 @@ class PaymentNotificationWatchService {
       return;
     }
 
-    final providerExpectedFen =
-        expectedFenByPackage[providerPackage] ?? expectedFen;
-    if (parsedFen != providerExpectedFen) {
+    if (parsedFen != expectedFen) {
       debugPrint(
-        'PaymentWatch mismatch orderId=$orderId provider=$providerPackage key=$key postTime=$postTime expectedFen=$providerExpectedFen parsedFen=$parsedFen text=${text ?? bigText ?? ""}',
+        'PaymentWatch mismatch orderId=$orderId provider=$providerPackage key=$key postTime=$postTime expectedFen=$expectedFen parsedFen=$parsedFen text=${text ?? bigText ?? ""}',
       );
-      onMismatch(
-        'mismatch: expectedFen=$providerExpectedFen parsedFen=$parsedFen',
+      onMismatch('mismatch: expectedFen=$expectedFen parsedFen=$parsedFen');
+      onMismatchDetail?.call(
+        PaymentMismatchEvent(
+          expectedFen: expectedFen,
+          parsedFen: parsedFen,
+          providerPackage: providerPackage,
+        ),
       );
       return;
     }
@@ -313,36 +285,10 @@ class PaymentNotificationWatchService {
     return _decimalStringToFen(s);
   }
 
-  static int expectedFenForPackage({
-    required double orderAmount,
-    required String packageName,
-    required Map<String, double> providerDiscountFolds,
-  }) {
-    final orderFen = _amountToFen(orderAmount);
-    final providerKey = _providerKeyForPackage(packageName);
-    if (providerKey == null) return orderFen;
-    final fold = providerDiscountFolds[providerKey];
-    if (fold == null || !fold.isFinite || fold <= 0 || fold > 10) {
-      return orderFen;
-    }
-    final basisPoints = (fold * 1000).round();
-    return (orderFen * basisPoints) ~/ 10000;
-  }
-
-  static String? _providerKeyForPackage(String packageName) {
-    if (packageName == alipayPackage) return 'alipay';
-    if (packageName == wechatPackage) return 'wechat';
-    return null;
-  }
-
   static int _decimalStringToFen(String s) {
     final cleaned = s.trim().replaceAll(',', '');
     final parts = cleaned.split('.');
-    final intPart = parts.isEmpty
-        ? '0'
-        : parts[0].isEmpty
-        ? '0'
-        : parts[0];
+    final intPart = parts.isEmpty ? '0' : parts[0].isEmpty ? '0' : parts[0];
     final frac = parts.length > 1 ? parts[1] : '';
     final frac2 = '${frac}00'.substring(0, 2);
     final fenStr = '$intPart$frac2';
@@ -350,9 +296,8 @@ class PaymentNotificationWatchService {
   }
 
   static int? parseAlipaySuccessAmountFen(String s) {
-    final m = RegExp(
-      r'成功收款\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?\s*元',
-    ).firstMatch(s);
+    final m = RegExp(r'成功收款\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?\s*元')
+        .firstMatch(s);
     if (m == null) return null;
     final intPart = (m.group(1) ?? '').replaceAll(',', '');
     if (intPart.isEmpty) return null;

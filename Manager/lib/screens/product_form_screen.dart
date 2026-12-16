@@ -1,13 +1,13 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:lpinyin/lpinyin.dart';
+import 'package:manager/db/database_helper.dart';
+import 'package:manager/l10n/app_localizations.dart';
 import 'package:manager/models/product.dart';
 import 'package:manager/services/api_service.dart';
-import 'package:manager/db/database_helper.dart';
-import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
-import 'package:manager/l10n/app_localizations.dart';
-import 'package:lpinyin/lpinyin.dart'; // Proper import placement
+import 'package:manager/services/kiosk_connection_service.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 class ProductFormScreen extends StatefulWidget {
   final String? initialBarcode;
@@ -23,13 +23,21 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   final _barcodeController = TextEditingController();
   final _nameController = TextEditingController();
   final _priceController = TextEditingController();
+  final _typeController = TextEditingController();
+  final _brandController = TextEditingController();
+  final _sizeController = TextEditingController();
+  final _costPriceController = TextEditingController();
+  final _stockController = TextEditingController();
   final _priceFocusNode = FocusNode();
+
   final ApiService _apiService = ApiService();
   final KioskConnectionService _connectionService = KioskConnectionService();
+
   bool _isLoading = false;
   bool _isSaving = false;
   bool _noBarcodeMode = false;
   bool _isEditingExistingNoBarcode = false;
+  List<String> _existingCategories = [];
 
   @override
   void initState() {
@@ -40,6 +48,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         _normalizePriceOnBlur();
       }
     });
+    _loadCategories();
     if (widget.initialBarcode != null) {
       _barcodeController.text = widget.initialBarcode!;
       _isEditingExistingNoBarcode = widget.initialBarcode!.startsWith('NB-');
@@ -54,6 +63,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     _barcodeController.dispose();
     _nameController.dispose();
     _priceController.dispose();
+    _typeController.dispose();
+    _brandController.dispose();
+    _sizeController.dispose();
+    _costPriceController.dispose();
+    _stockController.dispose();
     _priceFocusNode.dispose();
     super.dispose();
   }
@@ -62,25 +76,42 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _loadCategories() async {
+    try {
+      final cats = await DatabaseHelper.instance.getDistinctCategories();
+      if (mounted) {
+        setState(() => _existingCategories = cats);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _loadProduct(String barcode) async {
     setState(() => _isLoading = true);
-    
-    // 1. Try Local DB first
-    final localProduct = await DatabaseHelper.instance.getProduct(barcode);
+
+    final localProduct = await DatabaseHelper.instance.getProduct(barcode, includeDeleted: true);
     Product? product = localProduct;
-    
-    // 2. If not found, try External API (AliCloud)
+
     product ??= await _apiService.getProduct(barcode);
 
-    if (product != null) {
+    if (product != null && mounted) {
       _nameController.text = product.name;
+      _typeController.text = product.type ?? '';
+      _brandController.text = product.brand ?? '';
+      _sizeController.text = product.size ?? '';
       if (localProduct != null) {
         _priceController.text = product.price.toStringAsFixed(2);
+        _costPriceController.text =
+            product.costPrice != null ? product.costPrice!.toStringAsFixed(2) : '';
+        _stockController.text = product.stock != null ? product.stock.toString() : '';
       } else {
         _priceController.text = '';
+        _costPriceController.text = '';
+        _stockController.text = '';
       }
     }
-    setState(() => _isLoading = false);
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
   }
 
   bool _isPriceValidFinal(String input) {
@@ -92,9 +123,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     final ok = RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(v);
     if (!ok) return false;
     final n = double.tryParse(v);
-    if (n == null) return false;
-    if (n.isNaN || n.isInfinite) return false;
-    if (n < 0) return false;
+    if (n == null || n.isNaN || n.isInfinite || n < 0) return false;
     return true;
   }
 
@@ -118,13 +147,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   }
 
   Future<void> _scanBarcode() async {
-    // Navigate to a dedicated scanner screen or show modal
-    // For simplicity in this iteration, we'll assume a modal approach
     final String? barcode = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (context) => SizedBox(
-        height: 400,
+        height: 420,
         child: MobileScanner(
           controller: MobileScannerController(
             formats: const [
@@ -135,7 +162,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
               BarcodeFormat.code128,
               BarcodeFormat.code39,
               BarcodeFormat.code93,
-              BarcodeFormat.itf,
+              BarcodeFormat.itf14,
               BarcodeFormat.codabar,
             ],
           ),
@@ -149,13 +176,24 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       ),
     );
 
-    if (barcode != null) {
+    if (barcode != null && mounted) {
       _barcodeController.text = barcode;
-      _loadProduct(barcode);
+      await _loadProduct(barcode);
     }
   }
 
-  Future<void> _saveProduct() async {
+  void _resetForNextEntry() {
+    _barcodeController.clear();
+    _nameController.clear();
+    _priceController.clear();
+    _brandController.clear();
+    _sizeController.clear();
+    _costPriceController.clear();
+    _stockController.clear();
+    // Keep _typeController so batch intake of same category is ultra fast
+  }
+
+  Future<void> _saveProduct({bool continueScanningNext = false}) async {
     if (_isSaving) return;
     final l10n = AppLocalizations.of(context)!;
     if (!_formKey.currentState!.validate()) {
@@ -164,80 +202,85 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       }
       return;
     }
-    final kiosk = _connectionService.connectedKiosk;
-    if (kiosk == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.connectKioskToEdit)),
-      );
-      return;
-    }
 
     _normalizePriceOnBlur();
     setState(() => _isSaving = true);
+
     final barcode = _noBarcodeMode
         ? (_isEditingExistingNoBarcode
             ? _barcodeController.text
             : await DatabaseHelper.instance.getNextNoBarcodeId())
         : _barcodeController.text.trim();
 
-    final name = _nameController.text;
-    // Generate Pinyin and Initials
+    final name = _nameController.text.trim();
     String? pinyin;
     String? initials;
     if (name.isNotEmpty) {
-      // PinyinHelper.getPinyin returns full pinyin with separator
-      // e.g. "ke kou ke le"
-      pinyin = PinyinHelper.getPinyin(name, separator: ' ', format: PinyinFormat.WITHOUT_TONE).toLowerCase();
-      // Initials: "kkkl"
+      pinyin = PinyinHelper.getPinyin(
+        name,
+        separator: ' ',
+        format: PinyinFormat.WITHOUT_TONE,
+      ).toLowerCase();
       initials = PinyinHelper.getShortPinyin(name).toLowerCase();
     }
+
+    final typeText = _typeController.text.trim();
+    final brandText = _brandController.text.trim();
+    final sizeText = _sizeController.text.trim();
+    final costText = _costPriceController.text.trim();
+    final stockText = _stockController.text.trim();
 
     final product = Product(
       barcode: barcode,
       name: name,
       price: double.parse(_priceController.text.trim()),
       lastUpdated: DateTime.now().millisecondsSinceEpoch,
+      type: typeText.isEmpty ? null : typeText,
+      brand: brandText.isEmpty ? null : brandText,
+      size: sizeText.isEmpty ? null : sizeText,
       pinyin: pinyin,
       initials: initials,
+      costPrice: costText.isEmpty ? null : double.tryParse(costText),
+      stock: stockText.isEmpty ? null : int.tryParse(stockText),
+      deleted: false,
     );
 
     try {
       await DatabaseHelper.instance.upsertProduct(product);
-      final client = KioskClientService();
-      final success = await client.pushProductsToKiosk(
-        kiosk.ip,
-        kiosk.port,
-        kiosk.pin,
-        [product],
-      );
+      await _loadCategories();
 
-      if (!success) {
-        if (mounted) {
-          setState(() => _isSaving = false);
-        }
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.syncFailed)),
-          );
-        }
-        return; // Stay on screen on failure
-      }
-
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.successSave)),
+      final kiosk = _connectionService.connectedKiosk;
+      var syncMessage = l10n.successSave;
+      if (kiosk != null) {
+        final client = KioskClientService();
+        final success = await client.pushProductsToKiosk(
+          kiosk.ip,
+          kiosk.port,
+          kiosk.pin,
+          [product],
         );
+        if (!success) {
+          syncMessage = '已保存到本地，推送收银机失败（稍后可一键同步）';
+        }
+      } else {
+        syncMessage = '已离线保存到本地，连接收银机后将自动同步';
+      }
+
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(syncMessage)));
+
+      if (continueScanningNext && widget.initialBarcode == null) {
+        _resetForNextEntry();
+        if (!_noBarcodeMode) {
+          await _scanBarcode();
+        }
+      } else {
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isSaving = false);
-      }
-      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${l10n.errorSave}: $e')),
         );
@@ -245,41 +288,57 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     }
   }
 
+  List<TextInputFormatter> _decimalFormatters() => [
+        TextInputFormatter.withFunction((oldValue, newValue) {
+          final text = newValue.text;
+          if (text.isEmpty) return newValue;
+          if (text.contains(',') || text.startsWith('.')) return oldValue;
+          if (!RegExp(r'^\d*\.?\d{0,2}$').hasMatch(text)) return oldValue;
+          return newValue;
+        }),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isConnected = _connectionService.hasConnectedKiosk;
     final canToggleNoBarcode = widget.initialBarcode == null;
+
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.addProduct)),
+      appBar: AppBar(title: Text(widget.initialBarcode == null ? l10n.addProduct : '编辑商品')),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : Padding(
+          : SingleChildScrollView(
               padding: const EdgeInsets.all(16.0),
               child: Form(
                 key: _formKey,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (!isConnected)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          l10n.connectKioskToEdit,
-                          style: TextStyle(color: Theme.of(context).colorScheme.error),
-                          textAlign: TextAlign.center,
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amber.shade700),
+                        ),
+                        child: const Text(
+                          '当前离线模式：修改将保存在本地，连上收银机后一键同步即可生效。',
+                          style: TextStyle(fontSize: 13),
                         ),
                       ),
                     if (canToggleNoBarcode)
                       SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
                         title: Text(l10n.noBarcodeProduct),
                         value: _noBarcodeMode,
-                        onChanged: isConnected && !_isSaving
+                        onChanged: !_isSaving
                             ? (v) {
                                 setState(() {
                                   _noBarcodeMode = v;
-                                  if (v) {
-                                    _barcodeController.clear();
-                                  }
+                                  if (v) _barcodeController.clear();
                                 });
                               }
                             : null,
@@ -291,42 +350,32 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                             child: TextFormField(
                               controller: _barcodeController,
                               decoration: InputDecoration(labelText: l10n.barcodeLabel),
-                              enabled: isConnected && !_isSaving,
+                              enabled: !_isSaving && widget.initialBarcode == null,
                               validator: (value) =>
-                                  value!.isEmpty ? l10n.barcodeRequired : null,
+                                  (value == null || value.trim().isEmpty) ? l10n.barcodeRequired : null,
                             ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.qr_code_scanner),
-                            onPressed: isConnected && !_isSaving ? _scanBarcode : null,
-                          ),
+                          if (widget.initialBarcode == null)
+                            IconButton(
+                              icon: const Icon(Icons.qr_code_scanner),
+                              onPressed: !_isSaving ? _scanBarcode : null,
+                            ),
                         ],
                       ),
                     TextFormField(
                       controller: _nameController,
                       decoration: InputDecoration(labelText: l10n.productName),
-                      enabled: isConnected && !_isSaving,
+                      enabled: !_isSaving,
                       validator: (value) =>
-                          value!.isEmpty ? l10n.nameRequired : null,
+                          (value == null || value.trim().isEmpty) ? l10n.nameRequired : null,
                     ),
                     TextFormField(
                       controller: _priceController,
                       decoration: InputDecoration(labelText: l10n.price),
                       focusNode: _priceFocusNode,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [
-                        TextInputFormatter.withFunction((oldValue, newValue) {
-                          final text = newValue.text;
-                          if (text.isEmpty) return newValue;
-                          if (text.contains(',')) return oldValue;
-                          if (text.startsWith('.')) return oldValue;
-                          if (!RegExp(r'^\d*\.?\d{0,2}$').hasMatch(text)) {
-                            return oldValue;
-                          }
-                          return newValue;
-                        }),
-                      ],
-                      enabled: isConnected && !_isSaving,
+                      inputFormatters: _decimalFormatters(),
+                      enabled: !_isSaving,
                       validator: (value) {
                         final v = value?.trim() ?? '';
                         if (v.isEmpty) return l10n.priceRequired;
@@ -334,11 +383,78 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         return null;
                       },
                     ),
-                    const SizedBox(height: 20),
-                    ElevatedButton(
-                      onPressed: isConnected && !_isSaving
-                          ? _saveProduct
-                          : null,
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _typeController,
+                      decoration: const InputDecoration(
+                        labelText: '分类（如：饮料 / 零食 / 水果，用于无条码选品分组）',
+                      ),
+                      enabled: !_isSaving,
+                    ),
+                    if (_existingCategories.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _existingCategories.map((cat) {
+                          final selected = _typeController.text.trim() == cat;
+                          return ChoiceChip(
+                            label: Text(cat),
+                            selected: selected,
+                            onSelected: !_isSaving
+                                ? (_) => setState(() => _typeController.text = cat)
+                                : null,
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _brandController,
+                            decoration: const InputDecoration(labelText: '品牌（可选）'),
+                            enabled: !_isSaving,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _sizeController,
+                            decoration: const InputDecoration(labelText: '规格（如 500ml）'),
+                            enabled: !_isSaving,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _costPriceController,
+                            decoration: const InputDecoration(labelText: '进价（元，可选，用于算毛利）'),
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: _decimalFormatters(),
+                            enabled: !_isSaving,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _stockController,
+                            decoration: const InputDecoration(labelText: '库存数量（可选）'),
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                            enabled: !_isSaving,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: !_isSaving ? () => _saveProduct(continueScanningNext: false) : null,
                       child: _isSaving
                           ? const SizedBox(
                               width: 20,
@@ -347,6 +463,15 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                             )
                           : Text(l10n.saveProduct),
                     ),
+                    if (widget.initialBarcode == null) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed:
+                            !_isSaving ? () => _saveProduct(continueScanningNext: true) : null,
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: Text(_noBarcodeMode ? '保存并继续录入下一个' : '保存并继续扫描下一个'),
+                      ),
+                    ],
                   ],
                 ),
               ),

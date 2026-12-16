@@ -1,12 +1,18 @@
-import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:kiosk/db/database_helper.dart';
-import 'package:kiosk/models/product.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
+import 'package:kiosk/models/product.dart';
+import 'package:material_ui/material_ui.dart';
 
 class NoBarcodeProductsDialog extends StatefulWidget {
   final ValueChanged<Product> onAdd;
+  final Map<String, int> initialQuantities;
 
-  const NoBarcodeProductsDialog({super.key, required this.onAdd});
+  const NoBarcodeProductsDialog({
+    super.key,
+    required this.onAdd,
+    this.initialQuantities = const {},
+  });
 
   @override
   State<NoBarcodeProductsDialog> createState() => _NoBarcodeProductsDialogState();
@@ -14,6 +20,7 @@ class NoBarcodeProductsDialog extends StatefulWidget {
 
 class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
   late final Future<List<Product>> _futureProducts;
+  late final Map<String, int> _quantities;
   String _selectedCategory = '';
   String _query = '';
 
@@ -21,11 +28,24 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
   void initState() {
     super.initState();
     _futureProducts = DatabaseHelper.instance.getAllProducts();
+    _quantities = Map<String, int>.from(widget.initialQuantities);
+  }
+
+  int get _totalAdded => _quantities.values.fold(0, (a, b) => a + b);
+
+  void _handlePick(Product product) {
+    widget.onAdd(product);
+    setState(() {
+      _quantities[product.barcode] = (_quantities[product.barcode] ?? 0) + 1;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final currencyFormat = NumberFormat.currency(symbol: '¥');
+
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: SizedBox(
@@ -77,12 +97,20 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                       Expanded(
                         child: Text(
                           l10n.noBarcodeProductsTitle,
-                          style: Theme.of(context).textTheme.titleLarge,
+                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                         ),
                       ),
-                      IconButton(
+                      if (_totalAdded > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: Chip(
+                            avatar: const Icon(Icons.shopping_cart_outlined, size: 18),
+                            label: Text('当前已选 $_totalAdded 件'),
+                          ),
+                        ),
+                      FilledButton(
                         onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
+                        child: const Text('选好了'),
                       ),
                     ],
                   ),
@@ -101,7 +129,7 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                                 alignment: Alignment.centerLeft,
                                 child: Text(
                                   l10n.categories,
-                                  style: Theme.of(context).textTheme.titleMedium,
+                                  style: theme.textTheme.titleMedium,
                                 ),
                               ),
                             ),
@@ -115,6 +143,8 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                                   return ListTile(
                                     dense: true,
                                     selected: selected,
+                                    selectedTileColor:
+                                        theme.colorScheme.primaryContainer.withValues(alpha: 0.45),
                                     title: Text(c),
                                     onTap: () => setState(() => _selectedCategory = c),
                                   );
@@ -148,31 +178,104 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                                         : GridView.builder(
                                             gridDelegate:
                                                 const SliverGridDelegateWithMaxCrossAxisExtent(
-                                              maxCrossAxisExtent: 220,
+                                              maxCrossAxisExtent: 230,
                                               mainAxisSpacing: 12,
                                               crossAxisSpacing: 12,
-                                              childAspectRatio: 2.6,
+                                              childAspectRatio: 1.75,
                                             ),
                                             itemCount: filtered.length,
                                             itemBuilder: (context, index) {
                                               final p = filtered[index];
-                                              return ElevatedButton(
-                                                onPressed: () => widget.onAdd(p),
-                                                style: ElevatedButton.styleFrom(
-                                                  padding: const EdgeInsets.symmetric(
-                                                    horizontal: 12,
-                                                    vertical: 10,
+                                              final qty = _quantities[p.barcode] ?? 0;
+                                              return Stack(
+                                                clipBehavior: Clip.none,
+                                                children: [
+                                                  Positioned.fill(
+                                                    child: OutlinedButton(
+                                                      onPressed: () => _handlePick(p),
+                                                      style: OutlinedButton.styleFrom(
+                                                        backgroundColor: qty > 0
+                                                            ? theme.colorScheme.primaryContainer
+                                                                .withValues(alpha: 0.35)
+                                                            : theme.colorScheme.surfaceContainerLow,
+                                                        side: BorderSide(
+                                                          color: qty > 0
+                                                              ? theme.colorScheme.primary
+                                                              : theme.colorScheme.outlineVariant,
+                                                          width: qty > 0 ? 2 : 1,
+                                                        ),
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 12,
+                                                          vertical: 10,
+                                                        ),
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(14),
+                                                        ),
+                                                      ),
+                                                      child: Column(
+                                                        mainAxisAlignment: MainAxisAlignment.center,
+                                                        children: [
+                                                          Text(
+                                                            p.name,
+                                                            textAlign: TextAlign.center,
+                                                            maxLines: 2,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: theme.textTheme.titleMedium
+                                                                ?.copyWith(
+                                                              fontWeight: FontWeight.bold,
+                                                            ),
+                                                          ),
+                                                          if (p.size != null &&
+                                                              p.size!.trim().isNotEmpty) ...[
+                                                            const SizedBox(height: 2),
+                                                            Text(
+                                                              p.size!.trim(),
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: theme.textTheme.bodySmall
+                                                                  ?.copyWith(
+                                                                color: theme
+                                                                    .colorScheme.onSurfaceVariant,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                          const SizedBox(height: 6),
+                                                          Text(
+                                                            currencyFormat.format(p.price),
+                                                            style: const TextStyle(
+                                                              fontSize: 18,
+                                                              color: Colors.red,
+                                                              fontWeight: FontWeight.bold,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
                                                   ),
-                                                  shape: RoundedRectangleBorder(
-                                                    borderRadius: BorderRadius.circular(12),
-                                                  ),
-                                                ),
-                                                child: Text(
-                                                  p.name,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 2,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
+                                                  if (qty > 0)
+                                                    Positioned(
+                                                      top: 6,
+                                                      right: 6,
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 2,
+                                                        ),
+                                                        decoration: BoxDecoration(
+                                                          color: theme.colorScheme.primary,
+                                                          borderRadius: BorderRadius.circular(999),
+                                                        ),
+                                                        child: Text(
+                                                          '×$qty',
+                                                          style: TextStyle(
+                                                            color: theme.colorScheme.onPrimary,
+                                                            fontWeight: FontWeight.bold,
+                                                            fontSize: 12,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
                                               );
                                             },
                                           ),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:kiosk/screens/main_screen.dart';
 import 'package:kiosk/services/settings_service.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
@@ -38,6 +38,16 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
         if (_pin.isNotEmpty) {
           _pin = _pin.substring(0, _pin.length - 1);
         }
+      }
+    });
+  }
+
+  void _onClear() {
+    setState(() {
+      if (_editingConfirm) {
+        _confirmPin = '';
+      } else {
+        _pin = '';
       }
     });
   }
@@ -136,16 +146,27 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                     ),
                     _PinKey(label: '0', onTap: () => _onKeyTap('0')),
                     _PinKey(
-                      label: l10n.confirm,
+                      label: l10n.clear,
                       color: Colors.orange,
                       textStyle: const TextStyle(
                         fontSize: 16,
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
                       ),
-                      onTap: _savePin,
+                      onTap: _onClear,
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: _savePin,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                ),
+                child: Text(
+                  l10n.saveAndContinue,
+                  style: const TextStyle(fontSize: 20),
                 ),
               ),
             ],

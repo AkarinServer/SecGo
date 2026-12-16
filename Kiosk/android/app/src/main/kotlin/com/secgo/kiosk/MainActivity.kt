@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.net.wifi.WifiManager
 import io.flutter.embedding.android.FlutterActivity
@@ -22,6 +24,7 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
   private var receiver: BroadcastReceiver? = null
+  private var audioFeedback: KioskAudioFeedback? = null
   private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
   private var localHotspotSsid: String? = null
   private var localHotspotPassword: String? = null
@@ -111,12 +114,134 @@ class MainActivity : FlutterActivity() {
       }
     }
 
+    EventChannel(flutterEngine.dartExecutor.binaryMessenger, OTA_EVENTS_CHANNEL).setStreamHandler(
+      object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+          otaEventSink = events
+        }
+
+        override fun onCancel(arguments: Any?) {
+          otaEventSink = null
+        }
+      },
+    )
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_CHANNEL).setMethodCallHandler { call, result ->
+      val audio = audioFeedback ?: KioskAudioFeedback(this).also { audioFeedback = it }
+      when (call.method) {
+        "playScanSuccess" -> {
+          audio.playScanSuccess()
+          result.success(true)
+        }
+        "playScanError" -> {
+          audio.playScanError()
+          result.success(true)
+        }
+        "playPaymentSuccess" -> {
+          audio.playPaymentSuccess()
+          result.success(true)
+        }
+        "speak" -> {
+          val text = call.argument<String>("text") ?: ""
+          audio.speak(text)
+          result.success(true)
+        }
+        else -> result.notImplemented()
+      }
+    }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OTA_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isSupervisorInstalled" -> result.success(SupervisorBridge.isSupervisorInstalled(this))
+        "wakeSupervisor" -> result.success(SupervisorBridge.wakeSupervisor(this))
+        "getLastSupervisorStatus" -> result.success(SupervisorBridge.getLastStatus(this))
+        "getStagingDirPath" -> result.success(SupervisorBridge.getStagingDirPath(this))
+        "getOwnVersionInfo" -> {
+          val (code, name) = SupervisorBridge.getOwnVersionInfo(this)
+          result.success(mapOf("versionCode" to code, "versionName" to name))
+        }
+        "sendHeartbeat" -> {
+          val cartEmpty = call.argument<Boolean>("cartEmpty") ?: true
+          val hasPendingPayment = call.argument<Boolean>("hasPendingPayment") ?: false
+          val isForeground = call.argument<Boolean>("isForeground") ?: true
+          result.success(
+            SupervisorBridge.sendHeartbeat(this, cartEmpty, hasPendingPayment, isForeground),
+          )
+        }
+        "requestStatus" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_REQUEST_STATUS))
+        }
+        "checkNow" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CHECK_NOW))
+        }
+        "updateConfig" -> {
+          val payload = call.argument<String>("payloadJson") ?: "{}"
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_UPDATE_CONFIG) {
+              putExtra(SupervisorBridge.EXTRA_PAYLOAD_JSON, payload)
+            },
+          )
+        }
+        "pauseWatchdog" -> {
+          val durationMs = (call.argument<Number>("durationMs")?.toLong()) ?: (15 * 60_000L)
+          val reason = call.argument<String>("reason") ?: "admin"
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_PAUSE_WATCHDOG) {
+              putExtra(SupervisorBridge.EXTRA_PAUSE_DURATION_MS, durationMs)
+              putExtra(SupervisorBridge.EXTRA_REASON, reason)
+            },
+          )
+        }
+        "resumeWatchdog" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_RESUME_WATCHDOG))
+        }
+        "confirmSystemOta" -> {
+          val bypassPowerCheck = call.argument<Boolean>("bypassPowerCheck") ?: false
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CONFIRM_SYSTEM_OTA) {
+              putExtra("bypass_power_check", bypassPowerCheck)
+            },
+          )
+        }
+        "cancelSystemOta" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CANCEL_SYSTEM_OTA))
+        }
+        "pushLocalPackage" -> {
+          val filePath = call.argument<String>("filePath") ?: ""
+          val target = call.argument<String>("target") ?: ""
+          val expectedSha256 = call.argument<String>("expectedSha256")
+          val immediate = call.argument<Boolean>("immediate") ?: true
+          val romVersion = call.argument<String>("romVersion")
+          val releaseNotes = call.argument<String>("releaseNotes")
+          result.success(
+            SupervisorBridge.pushLocalPackage(
+              context = this,
+              filePath = filePath,
+              target = target,
+              expectedSha256 = expectedSha256,
+              immediate = immediate,
+              romVersion = romVersion,
+              releaseNotes = releaseNotes,
+            ),
+          )
+        }
+        else -> result.notImplemented()
+      }
+    }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL).setMethodCallHandler { call, result ->
       when (call.method) {
         "getHotspotEnabled" -> result.success(localHotspotReservation != null || isSystemHotspotEnabled())
         "getHotspotInfo" -> {
           val systemEnabled = isSystemHotspotEnabled()
-          val systemConfig = if (systemEnabled && localHotspotReservation == null) getSystemHotspotConfig() else null
+          Log.d("SecgoNetwork", "getHotspotInfo: systemEnabled=$systemEnabled localReservation=${localHotspotReservation != null}")
+          val systemConfig = if (systemEnabled && localHotspotReservation == null) {
+            val cfg = getSystemHotspotConfig()
+            Log.d("SecgoNetwork", "getHotspotInfo: systemConfig ssid=${cfg?.first} password=${cfg?.second?.let { "***." + it.takeLast(2) }}")
+            cfg
+          } else {
+            null
+          }
           result.success(
             mapOf(
               "enabled" to (localHotspotReservation != null || systemEnabled),
@@ -260,17 +385,28 @@ class MainActivity : FlutterActivity() {
         }
         "getMobileDataEnabled" -> {
           val enabled = try {
-            Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              tm.isDataEnabled
+            } else {
+              Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            }
           } catch (_: Exception) {
-            false
+            try {
+              Settings.Global.getInt(contentResolver, "mobile_data", 0) == 1
+            } catch (_: Exception) {
+              false
+            }
           }
           result.success(enabled)
         }
         "setMobileDataEnabled" -> {
           val enabled = call.argument<Boolean>("enabled") == true
           val ok = try {
-            Settings.Global.putInt(contentResolver, "mobile_data", if (enabled) 1 else 0)
-          } catch (_: Exception) {
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            setMobileDataEnabled(tm, enabled)
+          } catch (e: Exception) {
+            Log.w("SecgoNetwork", "setMobileDataEnabled failed: ${e.message}")
             false
           }
           result.success(ok)
@@ -358,6 +494,8 @@ class MainActivity : FlutterActivity() {
       }
     }
     receiver = null
+    audioFeedback?.release()
+    audioFeedback = null
     localHotspotReservation?.close()
     localHotspotReservation = null
     localHotspotSsid = null
@@ -391,34 +529,138 @@ class MainActivity : FlutterActivity() {
   }
 
   private fun getSystemHotspotConfig(): kotlin.Pair<String?, String?>? {
+    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        val m = wifiManager.javaClass.getDeclaredMethod("getSoftApConfiguration")
+        m.isAccessible = true
+        val softApConfig = m.invoke(wifiManager)
+        if (softApConfig != null) {
+          val ssidMethod = softApConfig.javaClass.getMethod("getSsid")
+          val passphraseMethod = softApConfig.javaClass.getMethod("getPassphrase")
+          val ssid = ssidMethod.invoke(softApConfig) as? String
+          val password = passphraseMethod.invoke(softApConfig) as? String
+          if (!ssid.isNullOrBlank()) {
+            return kotlin.Pair(ssid, password)
+          }
+        }
+      } catch (e: Exception) {
+        Log.w("SecgoNetwork", "getSoftApConfiguration failed: ${e.message}")
+      }
+    }
+
+    getWifiApConfiguration(wifiManager)?.let { config ->
+      if (!config.SSID.isNullOrBlank()) {
+        return kotlin.Pair(config.SSID, config.preSharedKey)
+      }
+    }
+
+    return getStoredTetheringConfig()
+  }
+
+  private fun getWifiApConfiguration(wifiManager: WifiManager): WifiConfiguration? {
     return try {
-      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
       val m = wifiManager.javaClass.getDeclaredMethod("getWifiApConfiguration")
       m.isAccessible = true
-      val config = m.invoke(wifiManager) as? WifiConfiguration ?: return null
-      kotlin.Pair(config.SSID, config.preSharedKey)
-    } catch (_: Exception) {
+      m.invoke(wifiManager) as? WifiConfiguration
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "getWifiApConfiguration failed: ${e.message}")
       null
     }
   }
 
+  private fun getStoredTetheringConfig(): kotlin.Pair<String?, String?>? {
+    val resolver = contentResolver
+    val ssidKeys = listOf("tether_wifi_ssid", "wifi_tether_ssid", "tether_ssid")
+    val ssid = ssidKeys
+      .mapNotNull { Settings.Global.getString(resolver, it)?.takeIf { it.isNotBlank() } }
+      .firstOrNull()
+    if (ssid.isNullOrBlank()) return null
+    val passwordKeys = listOf("tether_wifi_password", "tether_wifi_pass", "tether_wifi_psk", "wifi_tether_password")
+    val password = passwordKeys
+      .mapNotNull { Settings.Global.getString(resolver, it)?.takeIf { it.isNotBlank() } }
+      .firstOrNull()
+    return kotlin.Pair(ssid, password)
+  }
+
   private fun disableSystemHotspot(): Boolean {
-    return try {
-      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    val wifiConfig = getWifiApConfiguration(wifiManager)
+
+    // Try setWifiApEnabled first
+    try {
+      val m = wifiManager.javaClass.getDeclaredMethod("setWifiApEnabled", WifiConfiguration::class.java, Boolean::class.javaPrimitiveType)
+      m.isAccessible = true
+      m.invoke(wifiManager, wifiConfig, false)
+      Log.d("SecgoNetwork", "disableSystemHotspot: setWifiApEnabled succeeded")
+      return true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "disableSystemHotspot: setWifiApEnabled failed: ${e.message}")
+    }
+
+    // Try stopSoftAp
+    try {
+      val m = wifiManager.javaClass.getDeclaredMethod("stopSoftAp")
+      m.isAccessible = true
+      val result = m.invoke(wifiManager)
+      Log.d("SecgoNetwork", "disableSystemHotspot: stopSoftAp result=$result")
+      return result == true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "disableSystemHotspot: stopSoftAp failed: ${e.message}")
+    }
+
+    lastHotspotErrorMessage = "system_disable_blocked"
+    return false
+  }
+
+  private fun setMobileDataEnabled(tm: TelephonyManager, enabled: Boolean): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       try {
-        val m = wifiManager.javaClass.getDeclaredMethod("setWifiApEnabled", WifiConfiguration::class.java, Boolean::class.java)
-        m.isAccessible = true
-        m.invoke(wifiManager, null, false)
+        tm.setDataEnabled(enabled)
         true
-      } catch (_: Exception) {
-        val m = wifiManager.javaClass.getDeclaredMethod("stopSoftAp")
-        m.isAccessible = true
-        m.invoke(wifiManager)
-        true
+      } catch (e: Exception) {
+        Log.w("SecgoNetwork", "setDataEnabled(boolean) failed: ${e.message}")
+        trySetDataEnabledWithSubscription(tm, enabled)
       }
-    } catch (_: Exception) {
-      lastHotspotErrorMessage = "system_disable_blocked"
+    } else {
+      tryLegacySetDataEnabled(tm, enabled)
+    }
+  }
+
+  private fun trySetDataEnabledWithSubscription(tm: TelephonyManager, enabled: Boolean): Boolean {
+    val subId = getDefaultDataSubscriptionId() ?: return false
+    return try {
+      val method =
+        tm.javaClass.getDeclaredMethod("setDataEnabled", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+      method.isAccessible = true
+      method.invoke(tm, subId, enabled)
+      true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "setDataEnabled(subId) failed: ${e.message}")
       false
+    }
+  }
+
+  private fun tryLegacySetDataEnabled(tm: TelephonyManager, enabled: Boolean): Boolean {
+    return try {
+      val method = tm.javaClass.getDeclaredMethod("setDataEnabled", Boolean::class.java)
+      method.isAccessible = true
+      method.invoke(tm, enabled)
+      true
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "legacy setDataEnabled failed: ${e.message}")
+      false
+    }
+  }
+
+  private fun getDefaultDataSubscriptionId(): Int? {
+    return try {
+      val id = SubscriptionManager.getDefaultDataSubscriptionId()
+      if (id != SubscriptionManager.INVALID_SUBSCRIPTION_ID) id else null
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "getDefaultDataSubscriptionId failed: ${e.message}")
+      null
     }
   }
 
@@ -517,8 +759,20 @@ class MainActivity : FlutterActivity() {
     private const val METHOD_CHANNEL = "com.secgo.kiosk/notification_listener"
     private const val EVENTS_CHANNEL = "com.secgo.kiosk/notifications"
     private const val NETWORK_CHANNEL = "com.secgo.kiosk/network"
+    private const val AUDIO_CHANNEL = "com.secgo.kiosk/audio"
+    private const val OTA_CHANNEL = "com.secgo.kiosk/ota"
+    private const val OTA_EVENTS_CHANNEL = "com.secgo.kiosk/ota_events"
 
     @Volatile
     private var eventSink: EventChannel.EventSink? = null
+
+    @Volatile
+    private var otaEventSink: EventChannel.EventSink? = null
+
+    fun emitOtaEvent(event: Map<String, Any?>) {
+      Handler(Looper.getMainLooper()).post {
+        otaEventSink?.success(event)
+      }
+    }
   }
 }

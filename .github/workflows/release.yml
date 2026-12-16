@@ -12,13 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -31,15 +39,41 @@ jobs:
           cp Kiosk/.env_template Kiosk/.env
           cp Manager/.env_template Manager/.env
 
+      - name: Configure fixed release signing keystore
+        env:
+          SECGO_KEYSTORE_BASE64: ${{ secrets.SECGO_KEYSTORE_BASE64 }}
+          SECGO_KEYSTORE_PASSWORD: ${{ secrets.SECGO_KEYSTORE_PASSWORD }}
+          SECGO_KEY_ALIAS: ${{ secrets.SECGO_KEY_ALIAS }}
+          SECGO_KEY_PASSWORD: ${{ secrets.SECGO_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SECGO_KEYSTORE_BASE64" ]; then
+            echo "$SECGO_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/secgo-release.jks"
+            echo "SECGO_KEYSTORE_PATH=$RUNNER_TEMP/secgo-release.jks" >> "$GITHUB_ENV"
+            echo "SECGO_KEYSTORE_PASSWORD=$SECGO_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SECGO_KEY_ALIAS=$SECGO_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SECGO_KEY_PASSWORD=$SECGO_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Configured fixed release keystore for OTA-compatible upgrades."
+          else
+            echo "::warning::SECGO_KEYSTORE_BASE64 not set; falling back to ephemeral debug signing (in-place OTA upgrades require fixed keystore secrets)."
+          fi
+
       - name: Read versions
         id: versions
         run: |
           kiosk_version=$(grep -m1 '^version:' Kiosk/pubspec.yaml | awk '{print $2}')
+          kiosk_version_name=${kiosk_version%%+*}
+          kiosk_version_code=${kiosk_version##*+}
           manager_version=$(grep -m1 '^version:' Manager/pubspec.yaml | awk '{print $2}')
+          supervisor_version_name=$(grep -m1 'versionName =' Supervisor/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          supervisor_version_code=$(grep -m1 'versionCode =' Supervisor/app/build.gradle.kts | awk '{print $3}')
           safe_kiosk_version=${kiosk_version//+/-}
           run_tag="v${safe_kiosk_version}-${GITHUB_RUN_NUMBER}"
           echo "kiosk_version=$kiosk_version" >> "$GITHUB_OUTPUT"
+          echo "kiosk_version_name=$kiosk_version_name" >> "$GITHUB_OUTPUT"
+          echo "kiosk_version_code=$kiosk_version_code" >> "$GITHUB_OUTPUT"
           echo "manager_version=$manager_version" >> "$GITHUB_OUTPUT"
+          echo "supervisor_version_name=$supervisor_version_name" >> "$GITHUB_OUTPUT"
+          echo "supervisor_version_code=$supervisor_version_code" >> "$GITHUB_OUTPUT"
           echo "tag=$run_tag" >> "$GITHUB_OUTPUT"
 
       - name: Build Kiosk APK
@@ -60,8 +94,35 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk \
             "$GITHUB_WORKSPACE/artifacts/SecGo-Manager-${{ steps.versions.outputs.manager_version }}.apk"
 
+      - name: Build Supervisor APK
+        working-directory: Supervisor
+        run: |
+          ./gradlew assembleRelease
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp app/build/outputs/apk/release/app-release.apk \
+            "$GITHUB_WORKSPACE/artifacts/SecGo-Supervisor-${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}.apk"
+
+      - name: Generate ota-manifest.json
+        run: |
+          TAG="${{ steps.versions.outputs.tag }}"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          KIOSK_FILE="SecGo-Kiosk-${{ steps.versions.outputs.kiosk_version }}.apk"
+          SUP_FILE="SecGo-Supervisor-${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}.apk"
+
+          python3 ota/scripts/generate_manifest.py \
+            --output "$GITHUB_WORKSPACE/artifacts/ota-manifest.json" \
+            --channel stable \
+            --kiosk-apk "$GITHUB_WORKSPACE/artifacts/${KIOSK_FILE}" \
+            --kiosk-version-name "${{ steps.versions.outputs.kiosk_version }}" \
+            --kiosk-version-code "${{ steps.versions.outputs.kiosk_version_code }}" \
+            --kiosk-url "${BASE_URL}/${KIOSK_FILE}" \
+            --supervisor-apk "$GITHUB_WORKSPACE/artifacts/${SUP_FILE}" \
+            --supervisor-version-name "${{ steps.versions.outputs.supervisor_version_name }}" \
+            --supervisor-version-code "${{ steps.versions.outputs.supervisor_version_code }}" \
+            --supervisor-url "${BASE_URL}/${SUP_FILE}"
+
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.versions.outputs.tag }}
           name: SecGo ${{ steps.versions.outputs.tag }}
@@ -70,5 +131,8 @@ jobs:
 
             - Kiosk version: ${{ steps.versions.outputs.kiosk_version }}
             - Manager version: ${{ steps.versions.outputs.manager_version }}
+            - Supervisor version: ${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}
+            - Includes `ota-manifest.json` for automatic app OTA.
           files: |
             artifacts/*.apk
+            artifacts/ota-manifest.json

@@ -1,9 +1,9 @@
 package com.secgo.kiosk
 
 import android.app.Notification
-import android.os.Build
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray

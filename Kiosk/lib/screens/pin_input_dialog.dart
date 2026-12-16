@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
 
 class PinInputDialog extends StatefulWidget {
@@ -105,19 +105,31 @@ class _PinInputDialogState extends State<PinInputDialog> {
                     for (var i = 1; i <= 9; i++) _buildKey(i.toString()),
                     _buildBackspaceKey(),
                     _buildKey('0'),
-                    _buildActionButton(l10n.confirm, Colors.orange, _onConfirm),
+                    _buildActionButton(l10n.clear, Colors.orange, _onClear),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: _buildActionButton(
-                  l10n.cancel,
-                  Colors.grey,
-                  () => Navigator.pop(context, false),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 56,
+                      child: _buildActionButton(
+                        l10n.cancel,
+                        Colors.grey,
+                        () => Navigator.pop(context, false),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: SizedBox(
+                      height: 56,
+                      child: _buildActionButton(l10n.confirm, Colors.blue, _onConfirm),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
