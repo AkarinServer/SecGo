@@ -7,7 +7,7 @@
   "itemsCount": "{count} items",
   "payNow": "PAY NOW",
   "payment": "Payment",
-  "scanQr": "Scan QR code with your banking app",
+  "scanQr": "Scan QR code with WeChat Pay or Alipay",
   "failedQr": "Failed to load Payment QR",
   "adminConfirm": "Admin Confirmation",
   "enterPin": "Enter PIN",

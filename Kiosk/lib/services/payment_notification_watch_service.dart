@@ -4,6 +4,22 @@ import 'package:flutter/foundation.dart';
 import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/services/android_notification_listener_service.dart';
 
+class PaymentMismatchEvent {
+  final int expectedFen;
+  final int parsedFen;
+  final String providerPackage;
+
+  const PaymentMismatchEvent({
+    required this.expectedFen,
+    required this.parsedFen,
+    required this.providerPackage,
+  });
+
+  double get expectedYuan => expectedFen / 100.0;
+  double get parsedYuan => parsedFen / 100.0;
+  double get diffYuan => (parsedFen - expectedFen) / 100.0;
+}
+
 class PaymentNotificationWatchResult {
   final bool matched;
   final bool timedOut;
@@ -87,7 +103,9 @@ class PaymentNotificationWatchService {
     required Set<String> baselineKeys,
     required void Function() onMatched,
     required void Function(String message) onMismatch,
+    void Function(PaymentMismatchEvent event)? onMismatchDetail,
     required void Function() onTimeout,
+    Duration timeoutDuration = const Duration(minutes: 5),
   }) async {
     await stop();
     _active = true;
@@ -96,7 +114,7 @@ class PaymentNotificationWatchService {
     debugPrint(
       'PaymentWatch start orderId=$orderId expectedFen=$expectedFen checkoutTimeMs=$checkoutTimeMs baselineKeys=${baselineKeys.length}',
     );
-    _timeoutTimer = Timer(const Duration(minutes: 5), () async {
+    _timeoutTimer = Timer(timeoutDuration, () async {
       if (!_active) return;
       await stop();
       debugPrint('PaymentWatch timeout orderId=$orderId');
@@ -120,6 +138,7 @@ class PaymentNotificationWatchService {
         baselineKeys: baselineKeys,
         onMatched: onMatched,
         onMismatch: onMismatch,
+        onMismatchDetail: onMismatchDetail,
       );
     });
 
@@ -137,6 +156,7 @@ class PaymentNotificationWatchService {
           baselineKeys: baselineKeys,
           onMatched: onMatched,
           onMismatch: onMismatch,
+          onMismatchDetail: onMismatchDetail,
         );
       }
       final wechatSnapshot =
@@ -151,6 +171,7 @@ class PaymentNotificationWatchService {
           baselineKeys: baselineKeys,
           onMatched: onMatched,
           onMismatch: onMismatch,
+          onMismatchDetail: onMismatchDetail,
         );
       }
     });
@@ -164,6 +185,7 @@ class PaymentNotificationWatchService {
     required Set<String> baselineKeys,
     required void Function() onMatched,
     required void Function(String message) onMismatch,
+    void Function(PaymentMismatchEvent event)? onMismatchDetail,
   }) async {
     if (!_active) return;
     final packageName = notification['package'];
@@ -173,6 +195,7 @@ class PaymentNotificationWatchService {
     final key = notification['key'];
     if (key is! String || key.isEmpty) return;
     final providerKey = buildProviderKey(providerPackage, key);
+    if (baselineKeys.contains(providerKey)) return;
 
     final postTime = notification['postTime'];
     if (postTime is! int) return;
@@ -203,6 +226,13 @@ class PaymentNotificationWatchService {
         'PaymentWatch mismatch orderId=$orderId provider=$providerPackage key=$key postTime=$postTime expectedFen=$expectedFen parsedFen=$parsedFen text=${text ?? bigText ?? ""}',
       );
       onMismatch('mismatch: expectedFen=$expectedFen parsedFen=$parsedFen');
+      onMismatchDetail?.call(
+        PaymentMismatchEvent(
+          expectedFen: expectedFen,
+          parsedFen: parsedFen,
+          providerPackage: providerPackage,
+        ),
+      );
       return;
     }
 

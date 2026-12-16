@@ -7,7 +7,7 @@
   "itemsCount": "{count} 件",
   "payNow": "立即支付",
   "payment": "支付",
-  "scanQr": "请使用银行App扫描二维码",
+  "scanQr": "请使用微信或支付宝扫码支付",
   "failedQr": "无法加载支付二维码",
   "adminConfirm": "管理员确认",
   "enterPin": "输入PIN码",

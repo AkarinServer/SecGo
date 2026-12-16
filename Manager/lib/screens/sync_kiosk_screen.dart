@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/db/database_helper.dart';
@@ -17,6 +17,8 @@ class _SyncKioskScreenState extends State<SyncKioskScreen> {
   final KioskClientService _kioskService = KioskClientService();
   late final MobileScannerController _scannerController;
   bool _isSyncing = false;
+  bool _isDiscovering = false;
+  List<DiscoveredKiosk> _discovered = [];
   String? _statusMessage;
 
   @override
@@ -26,6 +28,26 @@ class _SyncKioskScreenState extends State<SyncKioskScreen> {
       detectionSpeed: DetectionSpeed.noDuplicates,
       formats: const [BarcodeFormat.qrCode],
     );
+    _discoverLanKiosks();
+  }
+
+  Future<void> _discoverLanKiosks() async {
+    if (_isDiscovering) return;
+    setState(() => _isDiscovering = true);
+    final found = await _kioskService.discoverLanKiosks();
+    if (!mounted) return;
+    setState(() {
+      _discovered = found;
+      _isDiscovering = false;
+    });
+  }
+
+  Future<void> _pairDiscovered(DiscoveredKiosk target) async {
+    if (_isSyncing) return;
+    final storedPin = await _findStoredPin(target.ip, target.deviceId);
+    final pin = storedPin ?? await _promptForPin();
+    if (!mounted || pin == null) return;
+    await _pairWithKiosk(target.ip, target.port, pin);
   }
 
   @override
@@ -264,16 +286,54 @@ class _SyncKioskScreenState extends State<SyncKioskScreen> {
                         Text(_statusMessage ?? l10n.scanBarcode),
                       ],
                     )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(l10n.scanKioskHint),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          onPressed: _manualPair,
-                          child: Text(l10n.manualPair),
-                        ),
-                      ],
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(l10n.scanKioskHint),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _isDiscovering ? null : _discoverLanKiosks,
+                                icon: _isDiscovering
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.radar, size: 18),
+                                label: const Text('扫描局域网终端'),
+                              ),
+                              TextButton(
+                                onPressed: _manualPair,
+                                child: Text(l10n.manualPair),
+                              ),
+                            ],
+                          ),
+                          if (_discovered.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            for (final d in _discovered)
+                              Card(
+                                child: ListTile(
+                                  dense: true,
+                                  leading: const Icon(Icons.tablet_android, color: Colors.green),
+                                  title: Text(
+                                    '${d.storeName ?? "SecGo Kiosk"}${d.kioskId != null ? " (#${d.kioskId})" : ""}',
+                                  ),
+                                  subtitle: Text('${d.ip}:${d.port}'),
+                                  trailing: FilledButton.tonal(
+                                    onPressed: () => _pairDiscovered(d),
+                                    child: const Text('配对'),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
                     ),
             ),
           ),

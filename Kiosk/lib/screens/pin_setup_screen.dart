@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:kiosk/screens/main_screen.dart';
 import 'package:kiosk/services/settings_service.dart';
 import 'package:kiosk/l10n/app_localizations.dart';

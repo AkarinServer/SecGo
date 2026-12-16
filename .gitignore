@@ -1,1 +1,9 @@
 .trae/
+.DS_Store
+**/.DS_Store
+
+# HST-D1 hardware audit, firmware images, partition readbacks, and cold backups
+output/
+backups/
+helmd-cases/
+log/

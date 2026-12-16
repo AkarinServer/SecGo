@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -7,7 +8,25 @@ import 'package:manager/models/product.dart';
 import 'package:manager/models/order.dart';
 import 'package:manager/db/database_helper.dart';
 
+class DiscoveredKiosk {
+  final String ip;
+  final int port;
+  final String? deviceId;
+  final String? kioskId;
+  final String? storeName;
+
+  const DiscoveredKiosk({
+    required this.ip,
+    required this.port,
+    this.deviceId,
+    this.kioskId,
+    this.storeName,
+  });
+}
+
 class KioskClientService {
+  static const int discoveryUdpPort = 45678;
+  static const String discoveryProbeToken = 'SECGO_DISCOVER_V1';
   final http.Client _client;
 
   KioskClientService({http.Client? client}) : _client = client ?? http.Client();
@@ -149,9 +168,94 @@ class KioskClientService {
     return _pushProductsToKiosk(ip, port, pin, products, replace: replace);
   }
 
+  Future<List<DiscoveredKiosk>> discoverLanKiosks({
+    Duration timeout = const Duration(milliseconds: 1800),
+  }) async {
+    final found = <String, DiscoveredKiosk>{};
+    RawDatagramSocket? socket;
+    try {
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      socket.broadcastEnabled = true;
+
+      final sub = socket.listen((event) {
+        if (event != RawSocketEvent.read) return;
+        final datagram = socket?.receive();
+        if (datagram == null) return;
+        try {
+          final decoded = jsonDecode(utf8.decode(datagram.data, allowMalformed: true));
+          if (decoded is! Map || decoded['type'] != 'secgo_kiosk') return;
+          final ip = (decoded['ip']?.toString().trim().isNotEmpty == true)
+              ? decoded['ip'].toString().trim()
+              : datagram.address.address;
+          final port = (decoded['port'] as num?)?.toInt() ?? 8081;
+          final key = '$ip:$port';
+          found[key] = DiscoveredKiosk(
+            ip: ip,
+            port: port,
+            deviceId: decoded['deviceId']?.toString(),
+            kioskId: decoded['kioskId']?.toString(),
+            storeName: decoded['storeName']?.toString(),
+          );
+        } catch (_) {}
+      });
+
+      final probeBytes = utf8.encode(discoveryProbeToken);
+      final targets = <InternetAddress>{InternetAddress('255.255.255.255')};
+      try {
+        final wifiIp = await NetworkInfo().getWifiIP();
+        if (wifiIp != null && wifiIp.split('.').length == 4) {
+          final p = wifiIp.split('.');
+          targets.add(InternetAddress('${p[0]}.${p[1]}.${p[2]}.255'));
+        }
+      } catch (_) {}
+
+      for (final target in targets) {
+        try {
+          socket.send(probeBytes, target, discoveryUdpPort);
+        } catch (_) {}
+      }
+
+      await Future.delayed(timeout);
+      await sub.cancel();
+    } catch (e) {
+      debugPrint('LAN UDP discovery error: $e');
+    } finally {
+      socket?.close();
+    }
+    return found.values.toList();
+  }
+
+  Future<Map<String, dynamic>?> fetchStoreConfig(String ip, int port, String pin) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/config'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map) return null;
+      return Map<String, dynamic>.from(data);
+    } catch (e) {
+      debugPrint('Error fetching store config: $e');
+      return null;
+    }
+  }
+
+  Future<OtaActionResult> updateStoreConfig(
+    String ip,
+    int port,
+    String pin,
+    Map<String, dynamic> config,
+  ) async {
+    return _postOtaAction(ip, port, pin, '/config', body: jsonEncode(config));
+  }
+
   Future<bool> bidirectionalSync(String ip, int port, String pin) async {
     try {
-      final localProducts = await DatabaseHelper.instance.getAllProducts();
+      // Include soft-deleted tombstones so deletions propagate reliably in both directions
+      final localProducts = await DatabaseHelper.instance.getAllProducts(includeDeleted: true);
       final remoteProducts = await _fetchProductsFromKiosk(ip, port, pin);
 
       if (remoteProducts == null) {
@@ -210,7 +314,7 @@ class KioskClientService {
   Future<List<Product>?> _fetchProductsFromKiosk(String ip, int port, String pin) async {
     try {
       final response = await _client.get(
-        Uri.parse('http://$ip:$port/sync/products'),
+        Uri.parse('http://$ip:$port/sync/products?include_deleted=1'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $pin',
@@ -391,6 +495,137 @@ class KioskClientService {
       return RestoreResult.failure(e.toString());
     }
   }
+
+  Future<Map<String, dynamic>?> fetchOtaStatus(String ip, int port, String pin) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/ota/status'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map) return null;
+      return Map<String, dynamic>.from(data);
+    } catch (e) {
+      debugPrint('Error fetching OTA status: $e');
+      return null;
+    }
+  }
+
+  Future<OtaActionResult> triggerOtaCheck(String ip, int port, String pin) async {
+    return _postOtaAction(ip, port, pin, '/ota/check');
+  }
+
+  Future<OtaActionResult> updateOtaConfig(
+    String ip,
+    int port,
+    String pin,
+    Map<String, dynamic> config,
+  ) async {
+    return _postOtaAction(ip, port, pin, '/ota/config', body: jsonEncode(config));
+  }
+
+  Future<OtaActionResult> confirmSystemOta(String ip, int port, String pin) async {
+    return _postOtaAction(ip, port, pin, '/ota/system/confirm');
+  }
+
+  Future<OtaActionResult> cancelSystemOta(String ip, int port, String pin) async {
+    return _postOtaAction(ip, port, pin, '/ota/system/cancel');
+  }
+
+  Future<OtaActionResult> pushOtaPackage(
+    String ip,
+    int port,
+    String pin, {
+    required String target,
+    required File file,
+    String? expectedSha256,
+    bool immediate = true,
+    String? romVersion,
+    String? releaseNotes,
+  }) async {
+    try {
+      if (!await file.exists()) {
+        return const OtaActionResult.failure('File does not exist');
+      }
+      final uri = Uri.parse(
+        'http://$ip:$port/ota/push?target=${Uri.encodeQueryComponent(target)}&immediate=$immediate',
+      );
+      final req = http.StreamedRequest('POST', uri);
+      req.headers['Authorization'] = 'Bearer $pin';
+      req.headers['Content-Type'] = 'application/octet-stream';
+      if (expectedSha256 != null && expectedSha256.trim().isNotEmpty) {
+        req.headers['X-Sha256'] = expectedSha256.trim();
+      }
+      if (romVersion != null && romVersion.trim().isNotEmpty) {
+        req.headers['X-Rom-Version'] = romVersion.trim();
+      }
+      if (releaseNotes != null && releaseNotes.trim().isNotEmpty) {
+        req.headers['X-Release-Notes'] = releaseNotes.trim();
+      }
+      req.contentLength = await file.length();
+
+      final responseFuture = _client.send(req);
+      await for (final chunk in file.openRead()) {
+        req.sink.add(chunk);
+      }
+      await req.sink.close();
+
+      final streamedResp = await responseFuture;
+      final body = await streamedResp.stream.bytesToString();
+      if (streamedResp.statusCode == 200) {
+        return OtaActionResult.success(body);
+      }
+      return OtaActionResult.failure(
+        body.isNotEmpty ? body : 'HTTP ${streamedResp.statusCode}',
+      );
+    } catch (e) {
+      debugPrint('Error pushing OTA package: $e');
+      return OtaActionResult.failure(e.toString());
+    }
+  }
+
+  Future<OtaActionResult> _postOtaAction(
+    String ip,
+    int port,
+    String pin,
+    String endpoint, {
+    String? body,
+  }) async {
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port$endpoint'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+              if (body != null) 'Content-Type': 'application/json',
+            },
+            body: body,
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        return OtaActionResult.success(response.body);
+      }
+      return OtaActionResult.failure(
+        response.body.isNotEmpty ? response.body : 'HTTP ${response.statusCode}',
+      );
+    } catch (e) {
+      return OtaActionResult.failure(e.toString());
+    }
+  }
+}
+
+class OtaActionResult {
+  final bool success;
+  final String? message;
+
+  const OtaActionResult._(this.success, [this.message]);
+
+  const OtaActionResult.success([String? message]) : this._(true, message);
+
+  const OtaActionResult.failure(String message) : this._(false, message);
 }
 
 class RestoreResult {

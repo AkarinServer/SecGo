@@ -1,0 +1,18 @@
+android_app_import {
+    name: "SecGoSupervisor",
+    apk: "SecGoSupervisor.apk",
+    presigned: true,
+    privileged: true,
+    dex_preopt: {
+        enabled: false,
+    },
+    required: [
+        "privapp-permissions-com.secgo.supervisor.xml",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-com.secgo.supervisor.xml",
+    src: "privapp-permissions-com.secgo.supervisor.xml",
+    sub_dir: "permissions",
+}

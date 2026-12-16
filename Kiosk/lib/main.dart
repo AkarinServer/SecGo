@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
-// import 'package:flutter/services.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'package:kiosk/models/product.dart';
 import 'package:kiosk/screens/main_screen.dart';
 import 'package:kiosk/screens/pin_setup_screen.dart';
+import 'package:kiosk/services/ota_supervisor_service.dart';
+import 'package:kiosk/services/server/kiosk_server.dart';
 import 'package:kiosk/services/settings_service.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
 import 'package:kiosk/widgets/screen_saver.dart';
@@ -13,16 +12,18 @@ import 'package:kiosk/widgets/screen_saver.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: ".env");
-  await Hive.initFlutter();
-  Hive.registerAdapter(ProductAdapter());
-  
+
   final settingsService = SettingsService();
   await settingsService.init();
 
-  // Set preferred orientations to landscape for Kiosk
-
   // Enable Wakelock to keep screen always on
   WakelockPlus.enable();
+
+  // Start persistent background Kiosk sync server + UDP LAN discovery if PIN is set
+  await KioskServerService.instance.ensureStartedFromSettings();
+
+  // Start mutual watchdog & OTA bridge with SecGoSupervisor
+  await OtaSupervisorService.instance.start();
 
   runApp(KioskApp(hasPin: settingsService.hasPin()));
 }
@@ -53,10 +54,10 @@ class KioskApp extends StatelessWidget {
       darkTheme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: Colors.blue,
-          brightness: Brightness.dark, // OLED optimization
+          brightness: Brightness.dark,
         ),
         useMaterial3: true,
-        scaffoldBackgroundColor: Colors.black, // Pure black for OLED
+        scaffoldBackgroundColor: Colors.black,
       ),
       home: hasPin ? const MainScreen() : const PinSetupScreen(),
     );

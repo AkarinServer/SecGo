@@ -1,0 +1,856 @@
+package com.secgo.supervisor.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import com.secgo.supervisor.R
+import com.secgo.supervisor.config.SupervisorConfig
+import com.secgo.supervisor.install.SilentApkInstaller
+import com.secgo.supervisor.install.SystemOtaManager
+import com.secgo.supervisor.network.OtaDownloader
+import com.secgo.supervisor.protocol.AppArtifact
+import com.secgo.supervisor.protocol.AppOtaState
+import com.secgo.supervisor.protocol.KioskHeartbeat
+import com.secgo.supervisor.protocol.OtaPolicy
+import com.secgo.supervisor.protocol.OtaProtocol
+import com.secgo.supervisor.security.PackageVerifier
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Calendar
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+class SupervisorDaemonService : Service() {
+    private lateinit var config: SupervisorConfig
+    private lateinit var apkInstaller: SilentApkInstaller
+    private lateinit var systemOtaManager: SystemOtaManager
+    private lateinit var executor: ScheduledExecutorService
+
+    private val checkInProgress = AtomicBoolean(false)
+
+    @Volatile
+    private var appOtaState: AppOtaState = AppOtaState.IDLE
+
+    @Volatile
+    private var appOtaDetail: String = ""
+
+    @Volatile
+    private var lastKioskHeartbeat: KioskHeartbeat? = null
+
+    @Volatile
+    private var lastRelaunchAttemptMs: Long = 0L
+
+    @Volatile
+    private var lastPeriodicCheckMs: Long = 0L
+
+    @Volatile
+    private var pendingDeferredKioskArtifact: PendingLocalKioskInstall? = null
+
+    private data class PendingLocalKioskInstall(
+        val apkFile: File,
+        val versionCode: Long,
+        val versionName: String,
+        val immediate: Boolean,
+    )
+
+    override fun onCreate() {
+        super.onCreate()
+        config = SupervisorConfig(this)
+        apkInstaller = SilentApkInstaller(this)
+        systemOtaManager = SystemOtaManager(this)
+        executor = Executors.newSingleThreadScheduledExecutor()
+
+        startForegroundNotification()
+        snapshotCurrentKioskIfNeeded()
+
+        // Watchdog + heartbeat tick every 15 seconds
+        executor.scheduleWithFixedDelay(
+            { runWatchdogTick() },
+            5L,
+            15L,
+            TimeUnit.SECONDS,
+        )
+
+        // Initial OTA check 20 seconds after daemon startup
+        executor.schedule(
+            { runOtaCheck(force = false) },
+            20L,
+            TimeUnit.SECONDS,
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action != null) {
+            executor.execute { handleIntentAction(action, intent) }
+        } else {
+            executor.execute { broadcastStatusToKiosk() }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun startForegroundNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notif_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            nm.createNotificationChannel(channel)
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(getString(R.string.notif_text))
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIF_ID, notification)
+    }
+
+    private fun handleIntentAction(action: String, intent: Intent) {
+        when (action) {
+            OtaProtocol.ACTION_KIOSK_HEARTBEAT -> {
+                val payload = intent.getStringExtra(OtaProtocol.EXTRA_PAYLOAD_JSON) ?: return
+                val hb = KioskHeartbeat.fromJson(payload) ?: return
+                handleKioskHeartbeat(hb)
+            }
+            OtaProtocol.ACTION_REQUEST_STATUS -> {
+                broadcastStatusToKiosk()
+            }
+            OtaProtocol.ACTION_CHECK_NOW -> {
+                runOtaCheck(force = true)
+            }
+            OtaProtocol.ACTION_UPDATE_CONFIG -> {
+                val payload = intent.getStringExtra(OtaProtocol.EXTRA_PAYLOAD_JSON)
+                if (!payload.isNullOrBlank()) {
+                    try {
+                        config.applyConfigJson(payload)
+                        broadcastStatusToKiosk()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Invalid config JSON: ${e.message}")
+                    }
+                }
+            }
+            OtaProtocol.ACTION_PAUSE_WATCHDOG -> {
+                val durationMs = intent.getLongExtra(OtaProtocol.EXTRA_PAUSE_DURATION_MS, 10 * 60_000L)
+                    .coerceIn(10_000L, 6 * 3600_000L)
+                config.maintenancePauseUntilMs = System.currentTimeMillis() + durationMs
+                Log.i(TAG, "Watchdog paused for ${durationMs}ms reason=${intent.getStringExtra(OtaProtocol.EXTRA_REASON)}")
+                broadcastStatusToKiosk()
+            }
+            OtaProtocol.ACTION_RESUME_WATCHDOG -> {
+                config.maintenancePauseUntilMs = 0L
+                Log.i(TAG, "Watchdog resumed")
+                broadcastStatusToKiosk()
+            }
+            OtaProtocol.ACTION_INSTALL_LOCAL_PACKAGE -> {
+                handleLocalPackagePush(intent)
+            }
+            OtaProtocol.ACTION_CONFIRM_SYSTEM_OTA -> {
+                val hb = lastKioskHeartbeat
+                val hasPending = hb?.hasPendingPayment == true
+                val bypassPower = intent.getBooleanExtra("bypass_power_check", false)
+                val (ok, msg) = systemOtaManager.confirmAndInstall(
+                    kioskHasPendingPayment = hasPending,
+                    bypassPowerCheck = bypassPower,
+                ) { broadcastStatusToKiosk() }
+                if (!ok) {
+                    config.lastError = msg
+                    broadcastStatusToKiosk()
+                }
+            }
+            OtaProtocol.ACTION_CANCEL_SYSTEM_OTA -> {
+                systemOtaManager.cancelStagedPackage { broadcastStatusToKiosk() }
+            }
+            INTERNAL_ACTION_INSTALL_RESULT -> {
+                handleInstallResult(intent)
+            }
+            INTERNAL_ACTION_KIOSK_REPLACED -> {
+                Log.i(TAG, "Detected Kiosk package replaced; ensuring launch & health check")
+                launchKiosk("post_package_replaced")
+                broadcastStatusToKiosk()
+            }
+            INTERNAL_ACTION_ENSURE_KIOSK -> {
+                launchKiosk("boot_or_self_replaced")
+                broadcastStatusToKiosk()
+            }
+        }
+    }
+
+    private fun handleKioskHeartbeat(hb: KioskHeartbeat) {
+        lastKioskHeartbeat = hb
+        val pendingTarget = config.pendingHealthCheckTargetVersion
+        if (pendingTarget > 0L && hb.versionCode == pendingTarget) {
+            Log.i(TAG, "Kiosk v$pendingTarget passed health check!")
+            config.pendingHealthCheckTargetVersion = -1L
+            config.pendingHealthCheckStartedAtMs = 0L
+            config.pendingHealthCheckCrashCount = 0
+            appOtaState = AppOtaState.IDLE
+            appOtaDetail = "Kiosk updated & verified: v${hb.versionName} (${hb.versionCode})"
+            snapshotCurrentKioskApk(hb.versionCode)
+        } else if (config.lastGoodKioskVersionCode <= 0L && hb.versionCode > 0L) {
+            snapshotCurrentKioskApk(hb.versionCode)
+        }
+
+        // If a Kiosk APK was downloaded and waiting for an idle window, try installing now
+        val deferred = pendingDeferredKioskArtifact
+        if (deferred != null && canInstallKioskNow(immediate = deferred.immediate)) {
+            pendingDeferredKioskArtifact = null
+            installVerifiedKioskApk(
+                apkFile = deferred.apkFile,
+                versionCode = deferred.versionCode,
+                versionName = deferred.versionName,
+            )
+        }
+
+        broadcastStatusToKiosk()
+    }
+
+    private fun runWatchdogTick() {
+        try {
+            val now = System.currentTimeMillis()
+
+            // 1. Periodic remote manifest check
+            val intervalMs = config.checkIntervalMinutes * 60_000L
+            if (now - lastPeriodicCheckMs >= intervalMs) {
+                lastPeriodicCheckMs = now
+                runOtaCheck(force = false)
+            }
+
+            // 2. Post-upgrade health verification & auto-rollback check
+            val pendingTarget = config.pendingHealthCheckTargetVersion
+            if (pendingTarget > 0L) {
+                val startedAt = config.pendingHealthCheckStartedAtMs
+                val hb = lastKioskHeartbeat
+                val healthy = hb != null && hb.versionCode == pendingTarget && (now - hb.timestampMs) <= 30_000L
+                if (!healthy && now - startedAt > HEALTH_CHECK_TIMEOUT_MS) {
+                    Log.e(TAG, "Kiosk v$pendingTarget failed post-upgrade health check! Triggering rollback.")
+                    triggerKioskRollback(pendingTarget)
+                    return
+                }
+            }
+
+            // 3. Deferred Kiosk update check (when Kiosk went idle / entered quiet window)
+            val deferred = pendingDeferredKioskArtifact
+            if (deferred != null && canInstallKioskNow(immediate = deferred.immediate)) {
+                pendingDeferredKioskArtifact = null
+                installVerifiedKioskApk(
+                    apkFile = deferred.apkFile,
+                    versionCode = deferred.versionCode,
+                    versionName = deferred.versionName,
+                )
+                return
+            }
+
+            // 4. Watchdog: keep Kiosk alive unless paused for maintenance or actively upgrading
+            val isPaused = now < config.maintenancePauseUntilMs
+            val isInstallingKiosk = appOtaState == AppOtaState.INSTALLING || appOtaState == AppOtaState.ROLLING_BACK
+            if (config.watchdogEnabled && !isPaused && !isInstallingKiosk) {
+                val graceMs = config.watchdogGraceSeconds * 1000L
+                val hb = lastKioskHeartbeat
+                val stale = hb == null || (now - hb.timestampMs) > graceMs
+                if (stale && now - lastRelaunchAttemptMs >= 15_000L) {
+                    if (pendingTarget > 0L) {
+                        val crashes = config.pendingHealthCheckCrashCount + 1
+                        config.pendingHealthCheckCrashCount = crashes
+                        if (crashes >= 2) {
+                            Log.e(TAG, "Kiosk v$pendingTarget crashed/unresponsive $crashes times; rolling back")
+                            triggerKioskRollback(pendingTarget)
+                            return
+                        }
+                    }
+                    launchKiosk("watchdog_heartbeat_timeout")
+                }
+            }
+
+            // 5. Broadcast status heartbeat back to Kiosk (so Kiosk knows Supervisor is alive)
+            broadcastStatusToKiosk()
+        } catch (e: Exception) {
+            Log.e(TAG, "Watchdog tick error: ${e.message}", e)
+        }
+    }
+
+    private fun runOtaCheck(force: Boolean) {
+        if (!checkInProgress.compareAndSet(false, true)) return
+        try {
+            if (!force && !config.autoAppUpdateEnabled && !config.autoSystemDownloadEnabled) {
+                return
+            }
+            appOtaState = AppOtaState.CHECKING
+            appOtaDetail = "Checking manifest..."
+            broadcastStatusToKiosk()
+
+            val manifest = OtaDownloader.fetchManifest(config.manifestUrl, config.mirrorPrefix)
+            config.lastCheckMs = System.currentTimeMillis()
+            config.lastError = null
+
+            // Step A: Check Supervisor self-update first (mutual upgrade coordinated with Kiosk)
+            val supArtifact = manifest.supervisor
+            if (supArtifact != null && evaluateAndRunSupervisorUpdate(supArtifact)) {
+                return
+            }
+
+            // Step B: Check Kiosk automatic app update
+            val kioskArtifact = manifest.kiosk
+            if (kioskArtifact != null) {
+                evaluateAndRunKioskUpdate(kioskArtifact)
+            } else if (appOtaState == AppOtaState.CHECKING) {
+                appOtaState = AppOtaState.IDLE
+                appOtaDetail = "Up to date"
+            }
+
+            // Step C: Check System semi-automatic OTA (background download + verify ONLY; never auto-reboot)
+            val sysArtifact = manifest.system
+            if (sysArtifact != null) {
+                systemOtaManager.prepareFromManifest(
+                    artifact = sysArtifact,
+                    mirrorPrefix = config.mirrorPrefix,
+                    autoDownload = config.autoSystemDownloadEnabled,
+                ) { broadcastStatusToKiosk() }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "OTA check failed: ${e.message}")
+            config.lastError = "Check failed: ${e.message}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+        } finally {
+            if (appOtaState == AppOtaState.CHECKING) {
+                appOtaState = AppOtaState.IDLE
+            }
+            checkInProgress.set(false)
+            broadcastStatusToKiosk()
+        }
+    }
+
+    private fun evaluateAndRunSupervisorUpdate(artifact: AppArtifact): Boolean {
+        val installed = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.SUPERVISOR_PACKAGE)
+        if (!OtaPolicy.shouldAutoInstallApp(
+                artifact = artifact,
+                installedVersionCode = installed,
+                badVersions = config.getBadSupervisorVersions(),
+                autoUpdateEnabled = config.autoAppUpdateEnabled,
+            )
+        ) {
+            return false
+        }
+        if (!apkInstaller.hasSilentInstallPrivilege()) {
+            Log.w(TAG, "Cannot silent-upgrade Supervisor: missing INSTALL_PACKAGES")
+            return false
+        }
+        // Only self-upgrade when Kiosk is not in active checkout
+        val hb = lastKioskHeartbeat
+        if (hb != null && hb.hasPendingPayment && !artifact.forceImmediate) {
+            return false
+        }
+
+        val apkFile = File(getOtaDir(), "supervisor_${artifact.versionCode}.apk")
+        appOtaState = AppOtaState.DOWNLOADING
+        appOtaDetail = "Downloading Supervisor v${artifact.versionName}..."
+        broadcastStatusToKiosk()
+
+        OtaDownloader.downloadFile(artifact.urls, config.mirrorPrefix, apkFile)
+
+        appOtaState = AppOtaState.VERIFYING
+        appOtaDetail = "Verifying Supervisor v${artifact.versionName}..."
+        broadcastStatusToKiosk()
+
+        val verify = PackageVerifier.verifyApk(
+            context = this,
+            apkFile = apkFile,
+            expectedPackageName = OtaProtocol.SUPERVISOR_PACKAGE,
+            expectedSha256 = artifact.sha256,
+            requireMatchingSignature = true,
+        )
+        if (!verify.ok) {
+            apkFile.delete()
+            config.lastError = "Supervisor APK verify failed: ${verify.error}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            return false
+        }
+
+        // Notify Kiosk BEFORE self-upgrade so Kiosk watches PACKAGE_REPLACED and relaunches Supervisor
+        notifyKioskSupervisorUpgrading(artifact.versionCode, artifact.versionName)
+
+        appOtaState = AppOtaState.INSTALLING
+        appOtaDetail = "Installing Supervisor v${artifact.versionName}..."
+        broadcastStatusToKiosk()
+
+        apkInstaller.installApk(
+            apkFile = apkFile,
+            targetPackage = OtaProtocol.SUPERVISOR_PACKAGE,
+            targetVersionCode = verify.versionCode,
+            installRole = ROLE_SUPERVISOR,
+            allowDowngrade = false,
+        )
+        return true
+    }
+
+    private fun evaluateAndRunKioskUpdate(artifact: AppArtifact) {
+        val installed = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE)
+        if (!OtaPolicy.shouldAutoInstallApp(
+                artifact = artifact,
+                installedVersionCode = installed,
+                badVersions = config.getBadKioskVersions(),
+                autoUpdateEnabled = config.autoAppUpdateEnabled,
+            )
+        ) {
+            appOtaState = AppOtaState.IDLE
+            appOtaDetail = "Kiosk is up to date (v$installed)"
+            return
+        }
+
+        if (!apkInstaller.hasSilentInstallPrivilege()) {
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = "Missing INSTALL_PACKAGES privilege for silent Kiosk OTA"
+            config.lastError = appOtaDetail
+            return
+        }
+
+        val apkFile = File(getOtaDir(), "kiosk_${artifact.versionCode}.apk")
+        val alreadyDownloaded = apkFile.exists() && PackageVerifier.verifySha256(apkFile, artifact.sha256)
+        if (!alreadyDownloaded) {
+            appOtaState = AppOtaState.DOWNLOADING
+            appOtaDetail = "Downloading Kiosk v${artifact.versionName}..."
+            broadcastStatusToKiosk()
+            OtaDownloader.downloadFile(artifact.urls, config.mirrorPrefix, apkFile)
+        }
+
+        appOtaState = AppOtaState.VERIFYING
+        appOtaDetail = "Verifying Kiosk v${artifact.versionName}..."
+        broadcastStatusToKiosk()
+
+        val verify = PackageVerifier.verifyApk(
+            context = this,
+            apkFile = apkFile,
+            expectedPackageName = OtaProtocol.KIOSK_PACKAGE,
+            expectedSha256 = artifact.sha256,
+            requireMatchingSignature = true,
+        )
+        if (!verify.ok) {
+            apkFile.delete()
+            config.lastError = "Kiosk APK verify failed: ${verify.error}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            return
+        }
+
+        if (!canInstallKioskNow(immediate = artifact.forceImmediate)) {
+            pendingDeferredKioskArtifact = PendingLocalKioskInstall(
+                apkFile = apkFile,
+                versionCode = verify.versionCode,
+                versionName = verify.versionName ?: artifact.versionName,
+                immediate = artifact.forceImmediate,
+            )
+            appOtaState = AppOtaState.WAITING_IDLE_WINDOW
+            appOtaDetail = "Kiosk v${artifact.versionName} ready; waiting for idle window"
+            return
+        }
+
+        installVerifiedKioskApk(
+            apkFile = apkFile,
+            versionCode = verify.versionCode,
+            versionName = verify.versionName ?: artifact.versionName,
+        )
+    }
+
+    private fun handleLocalPackagePush(intent: Intent) {
+        val target = intent.getStringExtra(OtaProtocol.EXTRA_TARGET)?.trim()?.lowercase() ?: return
+        val expectedSha256 = intent.getStringExtra(OtaProtocol.EXTRA_EXPECTED_SHA256)
+        val immediate = intent.getBooleanExtra(OtaProtocol.EXTRA_IMMEDIATE, true)
+        val uri: Uri? = intent.data
+        if (uri == null) {
+            config.lastError = "Local OTA push missing content URI"
+            broadcastStatusToKiosk()
+            return
+        }
+
+        val stagedFile = File(getOtaDir(), "lan_${target}_${System.currentTimeMillis()}.bin")
+        try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(stagedFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                    output.fd.sync()
+                }
+            } ?: throw IllegalStateException("Unable to open pushed URI")
+        } catch (e: Exception) {
+            stagedFile.delete()
+            config.lastError = "Failed to copy pushed package: ${e.message}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            broadcastStatusToKiosk()
+            return
+        }
+
+        when (target) {
+            "kiosk" -> {
+                val verify = PackageVerifier.verifyApk(
+                    context = this,
+                    apkFile = stagedFile,
+                    expectedPackageName = OtaProtocol.KIOSK_PACKAGE,
+                    expectedSha256 = expectedSha256,
+                    requireMatchingSignature = true,
+                )
+                if (!verify.ok) {
+                    stagedFile.delete()
+                    config.lastError = "LAN Kiosk APK invalid: ${verify.error}"
+                    appOtaState = AppOtaState.ERROR
+                    appOtaDetail = config.lastError ?: ""
+                    broadcastStatusToKiosk()
+                    return
+                }
+                if (!canInstallKioskNow(immediate = immediate)) {
+                    pendingDeferredKioskArtifact = PendingLocalKioskInstall(
+                        apkFile = stagedFile,
+                        versionCode = verify.versionCode,
+                        versionName = verify.versionName ?: verify.versionCode.toString(),
+                        immediate = immediate,
+                    )
+                    appOtaState = AppOtaState.WAITING_IDLE_WINDOW
+                    appOtaDetail = "LAN Kiosk APK verified; waiting for payment/cart idle"
+                    broadcastStatusToKiosk()
+                    return
+                }
+                installVerifiedKioskApk(
+                    apkFile = stagedFile,
+                    versionCode = verify.versionCode,
+                    versionName = verify.versionName ?: verify.versionCode.toString(),
+                )
+            }
+            "supervisor" -> {
+                val verify = PackageVerifier.verifyApk(
+                    context = this,
+                    apkFile = stagedFile,
+                    expectedPackageName = OtaProtocol.SUPERVISOR_PACKAGE,
+                    expectedSha256 = expectedSha256,
+                    requireMatchingSignature = true,
+                )
+                if (!verify.ok) {
+                    stagedFile.delete()
+                    config.lastError = "LAN Supervisor APK invalid: ${verify.error}"
+                    appOtaState = AppOtaState.ERROR
+                    appOtaDetail = config.lastError ?: ""
+                    broadcastStatusToKiosk()
+                    return
+                }
+                notifyKioskSupervisorUpgrading(verify.versionCode, verify.versionName ?: "")
+                appOtaState = AppOtaState.INSTALLING
+                appOtaDetail = "Installing LAN Supervisor v${verify.versionName}..."
+                broadcastStatusToKiosk()
+                apkInstaller.installApk(
+                    apkFile = stagedFile,
+                    targetPackage = OtaProtocol.SUPERVISOR_PACKAGE,
+                    targetVersionCode = verify.versionCode,
+                    installRole = ROLE_SUPERVISOR,
+                    allowDowngrade = false,
+                )
+            }
+            "system" -> {
+                val romVersion = intent.getStringExtra("rom_version") ?: "lan-system-ota"
+                val notes = intent.getStringExtra("release_notes") ?: "Pushed via Manager LAN OTA"
+                systemOtaManager.stageLocalPackage(
+                    sourceFile = stagedFile,
+                    expectedSha256 = expectedSha256,
+                    romVersion = romVersion,
+                    releaseNotes = notes,
+                ) { broadcastStatusToKiosk() }
+                stagedFile.delete()
+            }
+            else -> {
+                stagedFile.delete()
+            }
+        }
+    }
+
+    private fun installVerifiedKioskApk(apkFile: File, versionCode: Long, versionName: String) {
+        snapshotCurrentKioskIfNeeded()
+        requestKioskDbBackup()
+        appOtaState = AppOtaState.INSTALLING
+        appOtaDetail = "Installing Kiosk v$versionName ($versionCode)..."
+        broadcastStatusToKiosk()
+
+        try {
+            apkInstaller.installApk(
+                apkFile = apkFile,
+                targetPackage = OtaProtocol.KIOSK_PACKAGE,
+                targetVersionCode = versionCode,
+                installRole = ROLE_KIOSK,
+                allowDowngrade = false,
+            )
+        } catch (e: Exception) {
+            config.lastError = "Failed to commit Kiosk install: ${e.message}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            broadcastStatusToKiosk()
+        }
+    }
+
+    private fun handleInstallResult(intent: Intent) {
+        val status = intent.getIntExtra("status", -1)
+        val message = intent.getStringExtra("status_message") ?: ""
+        val role = intent.getStringExtra("install_role") ?: ""
+        val targetVersion = intent.getLongExtra("target_version_code", -1L)
+
+        if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            Log.i(TAG, "Silent install succeeded role=$role version=$targetVersion")
+            when (role) {
+                ROLE_KIOSK -> {
+                    config.pendingHealthCheckTargetVersion = targetVersion
+                    config.pendingHealthCheckStartedAtMs = System.currentTimeMillis()
+                    config.pendingHealthCheckCrashCount = 0
+                    appOtaState = AppOtaState.VERIFYING_HEALTH
+                    appOtaDetail = "Kiosk v$targetVersion installed; verifying health..."
+                    launchKiosk("post_kiosk_upgrade")
+                }
+                ROLE_KIOSK_ROLLBACK -> {
+                    config.pendingHealthCheckTargetVersion = -1L
+                    config.pendingHealthCheckStartedAtMs = 0L
+                    config.pendingHealthCheckCrashCount = 0
+                    appOtaState = AppOtaState.IDLE
+                    appOtaDetail = "Rolled back Kiosk to v$targetVersion"
+                    launchKiosk("post_kiosk_rollback")
+                }
+                ROLE_SUPERVISOR -> {
+                    appOtaState = AppOtaState.IDLE
+                    appOtaDetail = "Supervisor upgraded to v$targetVersion"
+                }
+            }
+        } else {
+            Log.e(TAG, "Silent install failed role=$role status=$status msg=$message")
+            config.lastError = "Install failed ($role): status=$status $message"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            if (role == ROLE_KIOSK && targetVersion > 0L) {
+                // Ensure Kiosk stays running even if upgrade failed
+                launchKiosk("install_failed_recovery")
+            }
+        }
+        broadcastStatusToKiosk()
+    }
+
+    private fun triggerKioskRollback(badVersionCode: Long) {
+        config.markBadKioskVersion(badVersionCode)
+        config.pendingHealthCheckTargetVersion = -1L
+        config.pendingHealthCheckStartedAtMs = 0L
+        config.pendingHealthCheckCrashCount = 0
+
+        val backupApk = getLastGoodKioskFile()
+        if (!backupApk.exists() || backupApk.length() == 0L) {
+            config.lastError = "Kiosk v$badVersionCode unhealthy; no rollback APK cached"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            broadcastStatusToKiosk()
+            return
+        }
+
+        val verify = PackageVerifier.verifyApk(
+            context = this,
+            apkFile = backupApk,
+            expectedPackageName = OtaProtocol.KIOSK_PACKAGE,
+            requireMatchingSignature = true,
+        )
+        if (!verify.ok) {
+            config.lastError = "Cached rollback APK invalid: ${verify.error}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            broadcastStatusToKiosk()
+            return
+        }
+
+        appOtaState = AppOtaState.ROLLING_BACK
+        appOtaDetail = "Rolling back Kiosk from bad v$badVersionCode to v${verify.versionCode}..."
+        broadcastStatusToKiosk()
+
+        try {
+            apkInstaller.installApk(
+                apkFile = backupApk,
+                targetPackage = OtaProtocol.KIOSK_PACKAGE,
+                targetVersionCode = verify.versionCode,
+                installRole = ROLE_KIOSK_ROLLBACK,
+                allowDowngrade = true,
+            )
+        } catch (e: Exception) {
+            config.lastError = "Rollback commit failed: ${e.message}"
+            appOtaState = AppOtaState.ERROR
+            appOtaDetail = config.lastError ?: ""
+            broadcastStatusToKiosk()
+        }
+    }
+
+    private fun canInstallKioskNow(immediate: Boolean): Boolean {
+        val hb = lastKioskHeartbeat
+        val now = System.currentTimeMillis()
+        // Never interrupt an active pending payment
+        if (hb != null && hb.hasPendingPayment) return false
+        if (immediate) {
+            return hb == null || hb.cartEmpty
+        }
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (!OtaPolicy.isWithinWindow(hour, config.updateWindowStartHour, config.updateWindowEndHour)) {
+            return false
+        }
+        if (hb != null && !hb.isSafeForAutomaticUpgrade(now)) {
+            return false
+        }
+        return true
+    }
+
+    private fun launchKiosk(reason: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(OtaProtocol.KIOSK_PACKAGE)
+        if (launchIntent == null) {
+            Log.w(TAG, "Cannot launch Kiosk ($reason): package not installed")
+            return
+        }
+        lastRelaunchAttemptMs = System.currentTimeMillis()
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        try {
+            startActivity(launchIntent)
+            Log.i(TAG, "Launched Kiosk ($reason)")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to launch Kiosk ($reason): ${e.message}")
+        }
+    }
+
+    private fun snapshotCurrentKioskIfNeeded() {
+        val installedCode = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE)
+        if (installedCode > 0L &&
+            (config.lastGoodKioskVersionCode != installedCode || !getLastGoodKioskFile().exists())
+        ) {
+            snapshotCurrentKioskApk(installedCode)
+        }
+    }
+
+    private fun snapshotCurrentKioskApk(versionCode: Long) {
+        val srcPath = PackageVerifier.getInstalledApkPath(this, OtaProtocol.KIOSK_PACKAGE) ?: return
+        val src = File(srcPath)
+        if (!src.exists() || !src.canRead()) return
+        try {
+            val dst = getLastGoodKioskFile()
+            dst.parentFile?.mkdirs()
+            src.copyTo(dst, overwrite = true)
+            config.lastGoodKioskVersionCode = versionCode
+            Log.i(TAG, "Snapshotted last-known-good Kiosk APK v$versionCode (${dst.length()} bytes)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to snapshot Kiosk APK: ${e.message}")
+        }
+    }
+
+    private fun notifyKioskSupervisorUpgrading(targetVersionCode: Long, targetVersionName: String) {
+        val payload = JSONObject()
+            .put("targetVersionCode", targetVersionCode)
+            .put("targetVersionName", targetVersionName)
+            .put("timestampMs", System.currentTimeMillis())
+            .toString()
+        val intent = Intent(OtaProtocol.ACTION_SUPERVISOR_UPGRADE_PREPARE).apply {
+            setPackage(OtaProtocol.KIOSK_PACKAGE)
+            putExtra(OtaProtocol.EXTRA_PAYLOAD_JSON, payload)
+        }
+        sendBroadcast(intent, OtaProtocol.PERMISSION_OTA_CONTROL)
+    }
+
+    private fun requestKioskDbBackup() {
+        val intent = Intent(OtaProtocol.ACTION_REQUEST_DB_BACKUP).apply {
+            setPackage(OtaProtocol.KIOSK_PACKAGE)
+        }
+        sendBroadcast(intent, OtaProtocol.PERMISSION_OTA_CONTROL)
+    }
+
+    private fun broadcastStatusToKiosk() {
+        val statusJson = buildStatusJson().toString()
+        val intent = Intent(OtaProtocol.ACTION_SUPERVISOR_STATUS).apply {
+            setPackage(OtaProtocol.KIOSK_PACKAGE)
+            putExtra(OtaProtocol.EXTRA_PAYLOAD_JSON, statusJson)
+        }
+        sendBroadcast(intent, OtaProtocol.PERMISSION_OTA_CONTROL)
+        // Also broadcast locally for StatusActivity
+        sendBroadcast(
+            Intent(LOCAL_ACTION_STATUS_UPDATED).apply {
+                setPackage(packageName)
+                putExtra(OtaProtocol.EXTRA_PAYLOAD_JSON, statusJson)
+            },
+        )
+    }
+
+    private fun buildStatusJson(): JSONObject {
+        val now = System.currentTimeMillis()
+        val kioskInstalledCode = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE)
+        val kioskInstalledName = PackageVerifier.getInstalledVersionName(this, OtaProtocol.KIOSK_PACKAGE)
+        val supInstalledCode = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.SUPERVISOR_PACKAGE)
+        val supInstalledName = PackageVerifier.getInstalledVersionName(this, OtaProtocol.SUPERVISOR_PACKAGE)
+        val hb = lastKioskHeartbeat
+
+        return JSONObject()
+            .put("timestampMs", now)
+            .put("supervisorVersionCode", supInstalledCode)
+            .put("supervisorVersionName", supInstalledName)
+            .put("kioskVersionCode", kioskInstalledCode)
+            .put("kioskVersionName", kioskInstalledName)
+            .put("isDeviceOwner", apkInstaller.isDeviceOwner())
+            .put("hasSilentInstallPrivilege", apkInstaller.hasSilentInstallPrivilege())
+            .put("hasRecoveryPrivilege", systemOtaManager.hasRecoveryPrivilege())
+            .put("appOtaState", appOtaState.wireValue)
+            .put("appOtaDetail", appOtaDetail)
+            .put("lastCheckMs", config.lastCheckMs)
+            .put("lastError", config.lastError ?: JSONObject.NULL)
+            .put("watchdogPaused", now < config.maintenancePauseUntilMs)
+            .put("watchdogPauseUntilMs", config.maintenancePauseUntilMs)
+            .put("lastKioskHeartbeatMs", hb?.timestampMs ?: 0L)
+            .put("kioskCartEmpty", hb?.cartEmpty ?: true)
+            .put("kioskHasPendingPayment", hb?.hasPendingPayment ?: false)
+            .put("lastGoodKioskVersionCode", config.lastGoodKioskVersionCode)
+            .put("config", config.toJson())
+            .put("systemOta", systemOtaManager.toStatusJson())
+    }
+
+    private fun getOtaDir(): File = File(filesDir, "ota").apply { mkdirs() }
+
+    private fun getLastGoodKioskFile(): File = File(getOtaDir(), "last_known_good_kiosk.apk")
+
+    companion object {
+        private const val TAG = "SecGoSupervisorDaemon"
+        private const val CHANNEL_ID = "secgo_supervisor_daemon"
+        private const val NOTIF_ID = 1001
+        private const val HEALTH_CHECK_TIMEOUT_MS = 60_000L
+
+        const val ROLE_KIOSK = "kiosk"
+        const val ROLE_SUPERVISOR = "supervisor"
+        const val ROLE_KIOSK_ROLLBACK = "kiosk_rollback"
+
+        const val INTERNAL_ACTION_INSTALL_RESULT = "com.secgo.supervisor.INTERNAL_INSTALL_RESULT"
+        const val INTERNAL_ACTION_KIOSK_REPLACED = "com.secgo.supervisor.INTERNAL_KIOSK_REPLACED"
+        const val INTERNAL_ACTION_ENSURE_KIOSK = "com.secgo.supervisor.INTERNAL_ENSURE_KIOSK"
+        const val LOCAL_ACTION_STATUS_UPDATED = "com.secgo.supervisor.LOCAL_STATUS_UPDATED"
+
+        fun startServiceCompat(context: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+    }
+}

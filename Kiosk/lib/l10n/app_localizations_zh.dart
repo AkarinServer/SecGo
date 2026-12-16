@@ -37,7 +37,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get payment => '支付';
 
   @override
-  String get scanQr => '请使用银行App扫描二维码';
+  String get scanQr => '请使用微信或支付宝扫码支付';
 
   @override
   String get failedQr => '无法加载支付二维码';

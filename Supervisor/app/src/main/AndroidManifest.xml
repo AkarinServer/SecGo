@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Signature-level permission shared between SecGoSupervisor and SecGo Kiosk -->
+    <permission
+        android:name="com.secgo.permission.OTA_CONTROL"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.secgo.permission.OTA_CONTROL" />
+
+    <!-- Standard runtime/normal permissions -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Privileged permissions granted via /system/etc/permissions/privapp-permissions-com.secgo.supervisor.xml -->
+    <uses-permission
+        android:name="android.permission.INSTALL_PACKAGES"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.DELETE_PACKAGES"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.REBOOT"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.RECOVERY"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.ACCESS_CACHE_FILESYSTEM"
+        tools:ignore="ProtectedPermissions" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".ui.StatusActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".service.SupervisorDaemonService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="com.secgo.permission.OTA_CONTROL" />
+
+        <receiver
+            android:name=".receiver.OtaCommandReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="com.secgo.permission.OTA_CONTROL">
+            <intent-filter>
+                <action android:name="com.secgo.supervisor.ACTION_KIOSK_HEARTBEAT" />
+                <action android:name="com.secgo.supervisor.ACTION_REQUEST_STATUS" />
+                <action android:name="com.secgo.supervisor.ACTION_CHECK_NOW" />
+                <action android:name="com.secgo.supervisor.ACTION_UPDATE_CONFIG" />
+                <action android:name="com.secgo.supervisor.ACTION_PAUSE_WATCHDOG" />
+                <action android:name="com.secgo.supervisor.ACTION_RESUME_WATCHDOG" />
+                <action android:name="com.secgo.supervisor.ACTION_INSTALL_LOCAL_PACKAGE" />
+                <action android:name="com.secgo.supervisor.ACTION_CONFIRM_SYSTEM_OTA" />
+                <action android:name="com.secgo.supervisor.ACTION_CANCEL_SYSTEM_OTA" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.SecgoDeviceAdminReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_receiver" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.InstallResultReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".receiver.BootCompletedReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.PackageReplacedReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.secgo.supervisor.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

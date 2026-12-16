@@ -1,16 +1,10 @@
-import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:manager/models/product.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:manager/screens/home_screen.dart';
 import 'package:manager/l10n/app_localizations.dart';
-
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 void main() async {
-  await Hive.initFlutter();
-  Hive.registerAdapter(ProductAdapter());
-  // await Hive.openBox<Product>('products'); // Open box for caching if needed
-  
+  WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: ".env");
 
   runApp(const MyApp());

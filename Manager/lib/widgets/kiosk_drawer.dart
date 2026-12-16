@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:manager/db/database_helper.dart';
 import 'package:manager/models/kiosk.dart';
 import 'package:manager/screens/sync_kiosk_screen.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:manager/screens/kiosk_backup_screen.dart';
-import 'package:manager/services/test_service.dart'; // Add TestService
-import 'package:manager/screens/kiosk_history_screen.dart'; // Re-added
+import 'package:manager/screens/kiosk_ota_screen.dart';
+import 'package:manager/screens/kiosk_store_config_screen.dart';
+import 'package:manager/screens/kiosk_history_screen.dart';
 import 'package:manager/l10n/app_localizations.dart';
 
 class KioskDrawer extends StatefulWidget {
@@ -131,6 +132,32 @@ class _KioskDrawerState extends State<KioskDrawer> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   IconButton(
+                                    icon: const Icon(Icons.tune, color: Colors.deepPurple),
+                                    tooltip: '门店与收银配置',
+                                    onPressed: () {
+                                      Navigator.pop(context);
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => KioskStoreConfigScreen(kiosk: kiosk),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.system_update, color: Colors.teal),
+                                    tooltip: 'OTA 管理',
+                                    onPressed: () {
+                                      Navigator.pop(context); // Close drawer
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => KioskOtaScreen(kiosk: kiosk),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  IconButton(
                                     icon: const Icon(Icons.history, color: Colors.blue),
                                     tooltip: l10n.viewOrderHistory,
                                     onPressed: () {
@@ -171,33 +198,8 @@ class _KioskDrawerState extends State<KioskDrawer> {
               _connectionService.refresh(); // Reload after return
             },
           ),
-          // Debug Test Button
-          if (kFuture.any((_) => true)) // Always true in dev
-             ListTile(
-               leading: const Icon(Icons.bug_report, color: Colors.orange),
-               title: Text(l10n.runDiagnostics),
-               onTap: () async {
-                 final testService = TestService();
-                 final messenger = ScaffoldMessenger.of(context);
-                 messenger.showSnackBar(
-                   SnackBar(content: Text(l10n.runningSyncTest)),
-                 );
-                 await testService.runSyncTest();
-                 if (!mounted) return;
-                 messenger.showSnackBar(
-                   SnackBar(content: Text(l10n.runningBackupTest)),
-                 );
-                 await testService.runBackupTest();
-                 if (!mounted) return;
-                 messenger.showSnackBar(
-                   SnackBar(content: Text(l10n.testsCompleteCheckLogs)),
-                 );
-               },
-             ),
         ],
       ),
     );
   }
 }
-// Dummy helper for condition
-const List<void> kFuture = [null];

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SecGo Supervisor</string>
+    <string name="notif_channel_name">SecGo Supervisor Daemon</string>
+    <string name="notif_title">SecGo 守护与 OTA 服务运行中</string>
+    <string name="notif_text">监控 Kiosk 状态并管理自动应用更新与半自动系统更新</string>
+</resources>

@@ -24,6 +24,7 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
   private var receiver: BroadcastReceiver? = null
+  private var audioFeedback: KioskAudioFeedback? = null
   private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
   private var localHotspotSsid: String? = null
   private var localHotspotPassword: String? = null
@@ -108,6 +109,121 @@ class MainActivity : FlutterActivity() {
         "openNotificationListenerSettings" -> {
           startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
           result.success(true)
+        }
+        else -> result.notImplemented()
+      }
+    }
+
+    EventChannel(flutterEngine.dartExecutor.binaryMessenger, OTA_EVENTS_CHANNEL).setStreamHandler(
+      object : EventChannel.StreamHandler {
+        override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+          otaEventSink = events
+        }
+
+        override fun onCancel(arguments: Any?) {
+          otaEventSink = null
+        }
+      },
+    )
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_CHANNEL).setMethodCallHandler { call, result ->
+      val audio = audioFeedback ?: KioskAudioFeedback(this).also { audioFeedback = it }
+      when (call.method) {
+        "playScanSuccess" -> {
+          audio.playScanSuccess()
+          result.success(true)
+        }
+        "playScanError" -> {
+          audio.playScanError()
+          result.success(true)
+        }
+        "playPaymentSuccess" -> {
+          audio.playPaymentSuccess()
+          result.success(true)
+        }
+        "speak" -> {
+          val text = call.argument<String>("text") ?: ""
+          audio.speak(text)
+          result.success(true)
+        }
+        else -> result.notImplemented()
+      }
+    }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OTA_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isSupervisorInstalled" -> result.success(SupervisorBridge.isSupervisorInstalled(this))
+        "wakeSupervisor" -> result.success(SupervisorBridge.wakeSupervisor(this))
+        "getLastSupervisorStatus" -> result.success(SupervisorBridge.getLastStatus(this))
+        "getStagingDirPath" -> result.success(SupervisorBridge.getStagingDirPath(this))
+        "getOwnVersionInfo" -> {
+          val (code, name) = SupervisorBridge.getOwnVersionInfo(this)
+          result.success(mapOf("versionCode" to code, "versionName" to name))
+        }
+        "sendHeartbeat" -> {
+          val cartEmpty = call.argument<Boolean>("cartEmpty") ?: true
+          val hasPendingPayment = call.argument<Boolean>("hasPendingPayment") ?: false
+          val isForeground = call.argument<Boolean>("isForeground") ?: true
+          result.success(
+            SupervisorBridge.sendHeartbeat(this, cartEmpty, hasPendingPayment, isForeground),
+          )
+        }
+        "requestStatus" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_REQUEST_STATUS))
+        }
+        "checkNow" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CHECK_NOW))
+        }
+        "updateConfig" -> {
+          val payload = call.argument<String>("payloadJson") ?: "{}"
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_UPDATE_CONFIG) {
+              putExtra(SupervisorBridge.EXTRA_PAYLOAD_JSON, payload)
+            },
+          )
+        }
+        "pauseWatchdog" -> {
+          val durationMs = (call.argument<Number>("durationMs")?.toLong()) ?: (15 * 60_000L)
+          val reason = call.argument<String>("reason") ?: "admin"
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_PAUSE_WATCHDOG) {
+              putExtra(SupervisorBridge.EXTRA_PAUSE_DURATION_MS, durationMs)
+              putExtra(SupervisorBridge.EXTRA_REASON, reason)
+            },
+          )
+        }
+        "resumeWatchdog" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_RESUME_WATCHDOG))
+        }
+        "confirmSystemOta" -> {
+          val bypassPowerCheck = call.argument<Boolean>("bypassPowerCheck") ?: false
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CONFIRM_SYSTEM_OTA) {
+              putExtra("bypass_power_check", bypassPowerCheck)
+            },
+          )
+        }
+        "cancelSystemOta" -> {
+          result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CANCEL_SYSTEM_OTA))
+        }
+        "pushLocalPackage" -> {
+          val filePath = call.argument<String>("filePath") ?: ""
+          val target = call.argument<String>("target") ?: ""
+          val expectedSha256 = call.argument<String>("expectedSha256")
+          val immediate = call.argument<Boolean>("immediate") ?: true
+          val romVersion = call.argument<String>("romVersion")
+          val releaseNotes = call.argument<String>("releaseNotes")
+          result.success(
+            SupervisorBridge.pushLocalPackage(
+              context = this,
+              filePath = filePath,
+              target = target,
+              expectedSha256 = expectedSha256,
+              immediate = immediate,
+              romVersion = romVersion,
+              releaseNotes = releaseNotes,
+            ),
+          )
         }
         else -> result.notImplemented()
       }
@@ -378,6 +494,8 @@ class MainActivity : FlutterActivity() {
       }
     }
     receiver = null
+    audioFeedback?.release()
+    audioFeedback = null
     localHotspotReservation?.close()
     localHotspotReservation = null
     localHotspotSsid = null
@@ -641,8 +759,20 @@ class MainActivity : FlutterActivity() {
     private const val METHOD_CHANNEL = "com.secgo.kiosk/notification_listener"
     private const val EVENTS_CHANNEL = "com.secgo.kiosk/notifications"
     private const val NETWORK_CHANNEL = "com.secgo.kiosk/network"
+    private const val AUDIO_CHANNEL = "com.secgo.kiosk/audio"
+    private const val OTA_CHANNEL = "com.secgo.kiosk/ota"
+    private const val OTA_EVENTS_CHANNEL = "com.secgo.kiosk/ota_events"
 
     @Volatile
     private var eventSink: EventChannel.EventSink? = null
+
+    @Volatile
+    private var otaEventSink: EventChannel.EventSink? = null
+
+    fun emitOtaEvent(event: Map<String, Any?>) {
+      Handler(Looper.getMainLooper()).post {
+        otaEventSink?.success(event)
+      }
+    }
   }
 }
