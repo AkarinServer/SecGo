@@ -67,7 +67,7 @@ jobs:
 
       - name: Supervisor unit tests
         working-directory: Supervisor
-        run: ./gradlew testDebugUnitTest
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew testDebugUnitTest
 
       - name: Server tests (Rust)
         working-directory: Server
