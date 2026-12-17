@@ -80,7 +80,7 @@ jobs:
         working-directory: Kiosk
         run: |
           flutter pub get
-          flutter build apk --release
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" flutter build apk --release
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cp build/app/outputs/flutter-apk/app-release.apk \
             "$GITHUB_WORKSPACE/artifacts/SecGo-Kiosk-${{ steps.versions.outputs.kiosk_version }}.apk"
@@ -89,7 +89,7 @@ jobs:
         working-directory: Manager
         run: |
           flutter pub get
-          flutter build apk --release
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" flutter build apk --release
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cp build/app/outputs/flutter-apk/app-release.apk \
             "$GITHUB_WORKSPACE/artifacts/SecGo-Manager-${{ steps.versions.outputs.manager_version }}.apk"
@@ -97,7 +97,7 @@ jobs:
       - name: Build Supervisor APK
         working-directory: Supervisor
         run: |
-          ./gradlew assembleRelease
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew assembleRelease
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cp app/build/outputs/apk/release/app-release.apk \
             "$GITHUB_WORKSPACE/artifacts/SecGo-Supervisor-${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}.apk"
