@@ -5,19 +5,19 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-release:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [Kiosk, Manager, Supervisor]
+    env:
+      GRADLE_OPTS: -Dorg.gradle.caching=true -Dorg.gradle.parallel=true
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
+      - uses: actions/checkout@v6
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -29,15 +29,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Set up Flutter
+        if: matrix.app != 'Supervisor'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-
-      - name: Prepare env files
-        run: |
-          cp Kiosk/.env_template Kiosk/.env
-          cp Manager/.env_template Manager/.env
 
       - name: Configure fixed release signing keystore
         env:
@@ -56,6 +52,43 @@ jobs:
           else
             echo "::warning::SECGO_KEYSTORE_BASE64 not set; falling back to ephemeral debug signing (in-place OTA upgrades require fixed keystore secrets)."
           fi
+
+      - name: Build Flutter APK
+        if: matrix.app != 'Supervisor'
+        working-directory: ${{ matrix.app }}
+        run: |
+          cp .env_template .env
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" flutter build apk --release
+          mv build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/${{ matrix.app }}.apk"
+
+      - name: Build Supervisor APK
+        if: matrix.app == 'Supervisor'
+        working-directory: Supervisor
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew assembleRelease
+          mv app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Supervisor.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-${{ matrix.app }}
+          path: ${{ matrix.app }}.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: build-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: apk-*
+          merge-multiple: true
+          path: artifacts
 
       - name: Read versions
         id: versions
@@ -76,38 +109,16 @@ jobs:
           echo "supervisor_version_code=$supervisor_version_code" >> "$GITHUB_OUTPUT"
           echo "tag=$run_tag" >> "$GITHUB_OUTPUT"
 
-      - name: Build Kiosk APK
-        working-directory: Kiosk
-        run: |
-          flutter pub get
-          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" flutter build apk --release
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            "$GITHUB_WORKSPACE/artifacts/SecGo-Kiosk-${{ steps.versions.outputs.kiosk_version }}.apk"
-
-      - name: Build Manager APK
-        working-directory: Manager
-        run: |
-          flutter pub get
-          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" flutter build apk --release
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            "$GITHUB_WORKSPACE/artifacts/SecGo-Manager-${{ steps.versions.outputs.manager_version }}.apk"
-
-      - name: Build Supervisor APK
-        working-directory: Supervisor
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew assembleRelease
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp app/build/outputs/apk/release/app-release.apk \
-            "$GITHUB_WORKSPACE/artifacts/SecGo-Supervisor-${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}.apk"
-
-      - name: Generate ota-manifest.json
+      - name: Assemble release files and generate ota-manifest.json
         run: |
           TAG="${{ steps.versions.outputs.tag }}"
           BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
           KIOSK_FILE="SecGo-Kiosk-${{ steps.versions.outputs.kiosk_version }}.apk"
           SUP_FILE="SecGo-Supervisor-${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}.apk"
+
+          mv artifacts/Kiosk.apk "artifacts/${KIOSK_FILE}"
+          mv artifacts/Manager.apk "artifacts/SecGo-Manager-${{ steps.versions.outputs.manager_version }}.apk"
+          mv artifacts/Supervisor.apk "artifacts/${SUP_FILE}"
 
           python3 ota/scripts/generate_manifest.py \
             --output "$GITHUB_WORKSPACE/artifacts/ota-manifest.json" \
@@ -124,6 +135,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          target_commitish: ${{ github.sha }}
           tag_name: ${{ steps.versions.outputs.tag }}
           name: SecGo ${{ steps.versions.outputs.tag }}
           body: |
