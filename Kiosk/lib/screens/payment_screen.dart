@@ -282,7 +282,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return '$m:$s';
   }
 
-  Widget _buildQrTile(String provider, String base64Qr) {
+  Widget _buildQrTile(String provider, String base64Qr, {required double qrSize}) {
     final l10n = AppLocalizations.of(context)!;
     final isAlipay = provider == 'alipay';
     final isWechat = provider == 'wechat';
@@ -345,8 +345,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
               ),
               child: Image.memory(
                 base64Decode(base64Qr),
-                width: 230,
-                height: 230,
+                width: qrSize,
+                height: qrSize,
                 fit: BoxFit.contain,
               ),
             ),
@@ -378,6 +378,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
+              final compactHeight = constraints.maxHeight < 560;
+              final qrSize = compactHeight ? 185.0 : 230.0;
               Widget content;
               if (_isLoading) {
                 content = const CircularProgressIndicator();
@@ -389,10 +391,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
               } else {
                 content = Wrap(
                   spacing: 28,
-                  runSpacing: 24,
+                  runSpacing: 20,
                   alignment: WrapAlignment.center,
                   children: [
-                    for (final p in providers) _buildQrTile(p, _qrs[p]!),
+                    for (final p in providers) _buildQrTile(p, _qrs[p]!, qrSize: qrSize),
                   ],
                 );
               }
@@ -402,7 +404,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
+                      padding: EdgeInsets.symmetric(
+                        vertical: compactHeight ? 12 : 24,
+                        horizontal: 20,
+                      ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

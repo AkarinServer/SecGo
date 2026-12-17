@@ -86,141 +86,81 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final currencyFormat = NumberFormat.currency(symbol: '¥');
+    final screen = MediaQuery.sizeOf(context);
+    final isWide = screen.width >= 760 && screen.height >= 380;
+    final dialogWidth = (screen.width - 32).clamp(320.0, isWide ? 940.0 : 580.0);
+    final dialogHeight = (screen.height - 32).clamp(340.0, isWide ? 520.0 : 620.0);
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Container(
-        width: 620,
-        height: 700,
-        padding: const EdgeInsets.all(16),
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: dialogWidth,
+        height: dialogHeight,
         child: Column(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  l10n.inputBarcode,
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            const Divider(),
-
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHighest,
-                border: Border.all(color: colors.outlineVariant),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                _input.isEmpty ? '请输入条码或条码尾号' : _input,
-                style: TextStyle(
-                  fontSize: 30,
-                  color: _input.isEmpty ? colors.onSurfaceVariant : colors.onSurface,
-                  letterSpacing: 2,
-                  fontWeight: FontWeight.w600,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _suggestions.isEmpty
-                      ? Center(
-                          child: Text(
-                            _input.isEmpty ? '' : l10n.productNotFound(_input),
-                            style: TextStyle(color: colors.onSurfaceVariant),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: _suggestions.length,
-                          itemBuilder: (context, index) {
-                            final product = _suggestions[index];
-                            return Card(
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              child: ListTile(
-                                leading: const Icon(Icons.shopping_bag_outlined),
-                                title: Text(
-                                  product.name,
-                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                                ),
-                                subtitle: Text(
-                                  [
-                                    product.barcode,
-                                    if (product.brand != null && product.brand!.isNotEmpty)
-                                      product.brand!,
-                                    if (product.size != null && product.size!.isNotEmpty)
-                                      product.size!,
-                                  ].join(' · '),
-                                ),
-                                trailing: Text(
-                                  currencyFormat.format(product.price),
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    color: Colors.red,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                onTap: () => _onProductSelected(product),
-                              ),
-                            );
-                          },
-                        ),
-            ),
-            const SizedBox(height: 12),
-
-            SizedBox(
-              height: 300,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
               child: Row(
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: GridView.count(
-                      crossAxisCount: 3,
-                      childAspectRatio: 1.5,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      physics: const NeverScrollableScrollPhysics(),
-                      children: [
-                        for (var i = 1; i <= 9; i++) _buildKey(context, i.toString()),
-                        _buildActionButton(l10n.clear, Colors.orange, _onClear),
-                        _buildKey(context, '0'),
-                        _buildBackspace(context),
-                      ],
-                    ),
-                  ),
+                  Icon(Icons.dialpad_rounded, color: colors.primary),
                   const SizedBox(width: 10),
                   Expanded(
-                    flex: 1,
-                    child: Column(
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: _buildActionButton(l10n.confirm, Colors.green, _onConfirmSubmit),
-                        ),
-                        const SizedBox(height: 10),
-                        Expanded(
-                          child: _buildActionButton(
-                            l10n.close,
-                            colors.secondaryContainer,
-                            () => Navigator.pop(context),
-                            textColor: colors.onSecondaryContainer,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      l10n.inputBarcode,
+                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                     ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: isWide
+                  ? Row(
+                      children: [
+                        Expanded(
+                          flex: 11,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: _buildSearchPane(context, l10n, currencyFormat),
+                          ),
+                        ),
+                        VerticalDivider(
+                          width: 1,
+                          color: colors.outlineVariant.withValues(alpha: 0.6),
+                        ),
+                        Expanded(
+                          flex: 9,
+                          child: Container(
+                            color: colors.surfaceContainerLow,
+                            padding: const EdgeInsets.all(16),
+                            child: _buildKeypadPane(context, l10n),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: _buildSearchPane(context, l10n, currencyFormat),
+                          ),
+                          const SizedBox(height: 12),
+                          Expanded(
+                            flex: 6,
+                            child: _buildKeypadPane(context, l10n),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
           ],
         ),
@@ -228,19 +168,185 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
     );
   }
 
+  Widget _buildSearchPane(
+    BuildContext context,
+    AppLocalizations l10n,
+    NumberFormat currencyFormat,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest,
+            border: Border.all(
+              color: _input.isEmpty ? colors.outlineVariant : colors.primary,
+              width: _input.isEmpty ? 1 : 1.5,
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            _input.isEmpty ? '请输入条码或条码尾号' : _input,
+            style: TextStyle(
+              fontSize: 26,
+              color: _input.isEmpty ? colors.onSurfaceVariant : colors.onSurface,
+              letterSpacing: _input.isEmpty ? 0 : 2,
+              fontWeight: FontWeight.w600,
+            ),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : _suggestions.isEmpty
+                  ? Center(
+                      child: Text(
+                        _input.isEmpty ? '输入数字后将实时匹配商品' : l10n.productNotFound(_input),
+                        style: TextStyle(color: colors.onSurfaceVariant, fontSize: 15),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: _suggestions.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final product = _suggestions[index];
+                        return Card(
+                          margin: EdgeInsets.zero,
+                          elevation: 0,
+                          color: colors.surfaceContainerLow,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(color: colors.outlineVariant),
+                          ),
+                          child: ListTile(
+                            leading: Icon(Icons.shopping_bag_outlined, color: colors.primary),
+                            title: Text(
+                              product.name,
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                product.barcode,
+                                if (product.brand != null && product.brand!.isNotEmpty)
+                                  product.brand!,
+                                if (product.size != null && product.size!.isNotEmpty)
+                                  product.size!,
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: Text(
+                              currencyFormat.format(product.price),
+                              style: const TextStyle(
+                                fontSize: 18,
+                                color: Colors.red,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            onTap: () => _onProductSelected(product),
+                          ),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKeypadPane(BuildContext context, AppLocalizations l10n) {
+    final colors = Theme.of(context).colorScheme;
+    final rows = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+    ];
+
+    return Column(
+      children: [
+        for (final row in rows) ...[
+          Expanded(
+            child: Row(
+              children: [
+                for (var i = 0; i < row.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(child: _buildKey(context, row[i])),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(
+                child: _buildActionButton(
+                  l10n.clear,
+                  colors.secondaryContainer,
+                  _onClear,
+                  textColor: colors.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: _buildKey(context, '0')),
+              const SizedBox(width: 8),
+              Expanded(child: _buildBackspace(context)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 52,
+          child: Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: _buildActionButton(
+                  l10n.confirm,
+                  Colors.green.shade600,
+                  _onConfirmSubmit,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildActionButton(
+                  l10n.close,
+                  colors.secondaryContainer,
+                  () => Navigator.pop(context),
+                  textColor: colors.onSecondaryContainer,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildKey(BuildContext context, String label, {VoidCallback? onTap}) {
     final colors = Theme.of(context).colorScheme;
     return Material(
-      color: colors.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(10),
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
       child: InkWell(
         onTap: onTap ?? () => _onKeyTap(label),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         child: Center(
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 28,
+              fontSize: 26,
               fontWeight: FontWeight.bold,
               color: colors.onSurface,
             ),
@@ -254,12 +360,15 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
     final colors = Theme.of(context).colorScheme;
     return Material(
       color: colors.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
       child: InkWell(
         onTap: _onBackspace,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         child: Center(
-          child: Icon(Icons.backspace_outlined, size: 28, color: colors.onSurface),
+          child: Icon(Icons.backspace_outlined, size: 26, color: colors.onSurface),
         ),
       ),
     );
@@ -273,14 +382,14 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
   }) {
     return Material(
       color: color,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         child: Center(
           child: Text(
             label,
-            style: TextStyle(fontSize: 20, color: textColor, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 18, color: textColor, fontWeight: FontWeight.bold),
           ),
         ),
       ),

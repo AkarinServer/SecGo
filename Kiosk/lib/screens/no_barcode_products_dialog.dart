@@ -46,11 +46,17 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
     final theme = Theme.of(context);
     final currencyFormat = NumberFormat.currency(symbol: '¥');
 
+    final screen = MediaQuery.sizeOf(context);
+    final dialogWidth = (screen.width - 32).clamp(320.0, 980.0);
+    final dialogHeight = (screen.height - 32).clamp(320.0, 560.0);
+
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
       child: SizedBox(
-        width: 980,
-        height: 640,
+        width: dialogWidth,
+        height: dialogHeight,
         child: FutureBuilder<List<Product>>(
           future: _futureProducts,
           builder: (context, snapshot) {
