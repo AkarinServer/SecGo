@@ -214,58 +214,158 @@ class KioskClientService {
   }
 
   Future<List<DiscoveredKiosk>> discoverLanKiosks({
-    Duration timeout = const Duration(milliseconds: 1800),
+    Duration timeout = const Duration(milliseconds: 2200),
   }) async {
     final found = <String, DiscoveredKiosk>{};
-    RawDatagramSocket? socket;
-    try {
-      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-      socket.broadcastEnabled = true;
+    final sockets = <RawDatagramSocket>[];
+    final subs = <StreamSubscription<RawSocketEvent>>[];
 
-      final sub = socket.listen((event) {
-        if (event != RawSocketEvent.read) return;
-        final datagram = socket?.receive();
-        if (datagram == null) return;
-        try {
-          final decoded = jsonDecode(utf8.decode(datagram.data, allowMalformed: true));
-          if (decoded is! Map || decoded['type'] != 'secgo_kiosk') return;
-          final ip = (decoded['ip']?.toString().trim().isNotEmpty == true)
-              ? decoded['ip'].toString().trim()
-              : datagram.address.address;
-          final port = (decoded['port'] as num?)?.toInt() ?? 8081;
-          final key = '$ip:$port';
-          found[key] = DiscoveredKiosk(
-            ip: ip,
-            port: port,
-            deviceId: decoded['deviceId']?.toString(),
-            kioskId: decoded['kioskId']?.toString(),
-            storeName: decoded['storeName']?.toString(),
-          );
-        } catch (_) {}
-      });
-
-      final probeBytes = utf8.encode(discoveryProbeToken);
-      final targets = <InternetAddress>{InternetAddress('255.255.255.255')};
+    void handleDatagram(Datagram datagram) {
       try {
-        final wifiIp = await NetworkInfo().getWifiIP();
-        if (wifiIp != null && wifiIp.split('.').length == 4) {
-          final p = wifiIp.split('.');
-          targets.add(InternetAddress('${p[0]}.${p[1]}.${p[2]}.255'));
+        final decoded = jsonDecode(utf8.decode(datagram.data, allowMalformed: true));
+        if (decoded is! Map || decoded['type'] != 'secgo_kiosk') return;
+        final ip = (decoded['ip']?.toString().trim().isNotEmpty == true)
+            ? decoded['ip'].toString().trim()
+            : datagram.address.address;
+        final port = (decoded['port'] as num?)?.toInt() ?? 8081;
+        final key = '$ip:$port';
+        found[key] = DiscoveredKiosk(
+          ip: ip,
+          port: port,
+          deviceId: decoded['deviceId']?.toString(),
+          kioskId: decoded['kioskId']?.toString(),
+          storeName: decoded['storeName']?.toString(),
+        );
+      } catch (_) {}
+    }
+
+    Future<RawDatagramSocket?> bindSocket(InternetAddress bindAddr) async {
+      try {
+        final sock = await RawDatagramSocket.bind(bindAddr, 0, reuseAddress: true);
+        try {
+          sock.broadcastEnabled = true;
+        } catch (_) {}
+        final sub = sock.listen((event) {
+          if (event != RawSocketEvent.read) return;
+          while (true) {
+            final datagram = sock.receive();
+            if (datagram == null) break;
+            handleDatagram(datagram);
+          }
+        });
+        sockets.add(sock);
+        subs.add(sub);
+        return sock;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    try {
+      final probeBytes = utf8.encode(discoveryProbeToken);
+      final localLanIps = <String>{};
+
+      // 1. Enumerate every active non-loopback IPv4 interface (works on macOS/Windows/Linux/Android/iOS
+      //    even when NetworkInfo.getWifiIP() returns null without location permission or on Ethernet)
+      try {
+        final ifaces = await NetworkInterface.list(
+          includeLoopback: false,
+          type: InternetAddressType.IPv4,
+        );
+        for (final iface in ifaces) {
+          final lowerName = iface.name.toLowerCase();
+          if (lowerName.startsWith('utun') ||
+              lowerName.startsWith('tun') ||
+              lowerName.startsWith('tap') ||
+              lowerName.startsWith('docker') ||
+              lowerName.startsWith('bridge')) {
+            continue;
+          }
+          for (final addr in iface.addresses) {
+            final ip = addr.address;
+            if (ip.startsWith('169.254.') || ip.startsWith('127.')) continue;
+            localLanIps.add(ip);
+          }
         }
       } catch (_) {}
 
-      for (final target in targets) {
-        try {
-          socket.send(probeBytes, target, discoveryUdpPort);
-        } catch (_) {}
+      try {
+        final wifiIp = await NetworkInfo().getWifiIP();
+        if (wifiIp != null && wifiIp.split('.').length == 4 && !wifiIp.startsWith('169.254.')) {
+          localLanIps.add(wifiIp);
+        }
+      } catch (_) {}
+
+      final ifaceSockets = <(RawDatagramSocket socket, String? localIp)>[];
+      for (final localIp in localLanIps) {
+        final sock = await bindSocket(InternetAddress(localIp));
+        if (sock != null) {
+          ifaceSockets.add((sock, localIp));
+        }
+      }
+      if (ifaceSockets.isEmpty) {
+        final fallback = await bindSocket(InternetAddress.anyIPv4);
+        if (fallback != null) {
+          ifaceSockets.add((fallback, null));
+        }
       }
 
-      await Future.delayed(timeout);
-      await sub.cancel();
+      // 2. Send two probe waves (beats Wi-Fi DTIM power-save packet loss):
+      //    - Broadcast to 255.255.255.255 and subnet x.y.z.255
+      //    - Unicast sweep across every local /24 subnet (bypasses router & Android Wi-Fi broadcast filtering)
+      Future<void> sendWave({required bool includeUnicastSweep}) async {
+        for (final entry in ifaceSockets) {
+          final sock = entry.$1;
+          final localIp = entry.$2;
+          try {
+            sock.send(probeBytes, InternetAddress('255.255.255.255'), discoveryUdpPort);
+          } catch (_) {}
+          if (localIp != null) {
+            final parts = localIp.split('.');
+            if (parts.length == 4) {
+              final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+              try {
+                sock.send(probeBytes, InternetAddress('$prefix.255'), discoveryUdpPort);
+              } catch (_) {}
+              if (includeUnicastSweep) {
+                for (var host = 1; host <= 254; host++) {
+                  final targetIp = '$prefix.$host';
+                  if (targetIp == localIp) continue;
+                  try {
+                    sock.send(probeBytes, InternetAddress(targetIp), discoveryUdpPort);
+                  } catch (_) {}
+                  if (host % 32 == 0) {
+                    await Future<void>.delayed(const Duration(milliseconds: 2));
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      await sendWave(includeUnicastSweep: true);
+      final halfWait = Duration(milliseconds: (timeout.inMilliseconds / 2).round().clamp(300, 1200));
+      await Future<void>.delayed(halfWait);
+      if (found.isEmpty) {
+        await sendWave(includeUnicastSweep: true);
+      } else {
+        await sendWave(includeUnicastSweep: false);
+      }
+      await Future<void>.delayed(timeout - halfWait);
     } catch (e) {
       debugPrint('LAN UDP discovery error: $e');
     } finally {
-      socket?.close();
+      for (final sub in subs) {
+        try {
+          await sub.cancel();
+        } catch (_) {}
+      }
+      for (final sock in sockets) {
+        try {
+          sock.close();
+        } catch (_) {}
+      }
     }
     return found.values.toList();
   }

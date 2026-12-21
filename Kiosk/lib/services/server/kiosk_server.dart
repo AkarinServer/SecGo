@@ -1050,22 +1050,26 @@ class KioskServerService {
       _discoverySocket = socket;
       socket.listen((event) async {
         if (event != RawSocketEvent.read) return;
-        final datagram = socket.receive();
-        if (datagram == null) return;
-        final msg = utf8.decode(datagram.data, allowMalformed: true).trim();
-        if (msg != discoveryProbeToken) return;
-        final ip = _ipAddress ?? await _resolveIpAddress();
-        if (ip == null || ip.isEmpty) return;
-        _ipAddress = ip;
-        final reply = jsonEncode({
-          'type': 'secgo_kiosk',
-          'deviceId': _deviceId,
-          'kioskId': _settingsService.getKioskId(),
-          'storeName': _settingsService.getStoreName(),
-          'ip': ip,
-          'port': _port,
-        });
-        socket.send(utf8.encode(reply), datagram.address, datagram.port);
+        while (true) {
+          final datagram = socket.receive();
+          if (datagram == null) break;
+          final msg = utf8.decode(datagram.data, allowMalformed: true).trim();
+          if (msg != discoveryProbeToken) continue;
+          final ip = await _resolveIpAddress() ?? _ipAddress;
+          if (ip == null || ip.isEmpty) continue;
+          _ipAddress = ip;
+          final reply = jsonEncode({
+            'type': 'secgo_kiosk',
+            'deviceId': _deviceId,
+            'kioskId': _settingsService.getKioskId(),
+            'storeName': _settingsService.getStoreName(),
+            'ip': ip,
+            'port': _port,
+          });
+          try {
+            socket.send(utf8.encode(reply), datagram.address, datagram.port);
+          } catch (_) {}
+        }
       });
       debugPrint('Kiosk UDP discovery listening on :$discoveryUdpPort');
     } catch (e) {
