@@ -31,6 +31,7 @@ import org.json.JSONObject
 class MainActivity : FlutterActivity() {
   private var receiver: BroadcastReceiver? = null
   private var audioFeedback: KioskAudioFeedback? = null
+  private var wifiMulticastLock: WifiManager.MulticastLock? = null
   private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
   private var localHotspotSsid: String? = null
   private var localHotspotPassword: String? = null
@@ -506,6 +507,7 @@ class MainActivity : FlutterActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
     applyImmersiveKioskMode()
+    acquireWifiMulticastLock()
 
     receiver =
       object : BroadcastReceiver() {
@@ -633,6 +635,7 @@ class MainActivity : FlutterActivity() {
     receiver = null
     audioFeedback?.release()
     audioFeedback = null
+    releaseWifiMulticastLock()
     localHotspotReservation?.close()
     localHotspotReservation = null
     localHotspotSsid = null
@@ -640,6 +643,29 @@ class MainActivity : FlutterActivity() {
     lastHotspotErrorCode = null
     lastHotspotErrorMessage = null
     super.onDestroy()
+  }
+
+  private fun acquireWifiMulticastLock() {
+    try {
+      if (wifiMulticastLock?.isHeld == true) return
+      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+      val lock = wifiManager.createMulticastLock("secgo_udp_discovery").apply {
+        setReferenceCounted(false)
+        acquire()
+      }
+      wifiMulticastLock = lock
+    } catch (e: Exception) {
+      Log.w("SecgoNetwork", "Failed to acquire Wi-Fi MulticastLock: ${e.message}")
+    }
+  }
+
+  private fun releaseWifiMulticastLock() {
+    try {
+      wifiMulticastLock?.let { if (it.isHeld) it.release() }
+    } catch (_: Exception) {
+    } finally {
+      wifiMulticastLock = null
+    }
   }
 
   private fun isNotificationListenerEnabled(): Boolean {
