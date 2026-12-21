@@ -56,12 +56,19 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Rewrite GitHub SSH dep URLs to HTTPS for CI
-        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          node-version: '24'
+      - name: Verify CloudServer (requires AKARIN_KIT_TOKEN for private dependency)
+        env:
+          AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
+        run: |
+          if [ -z "$AKARIN_KIT_TOKEN" ]; then
+            echo "::notice::Skipping CloudServer npm ci/test because private dependency AkarinServer/Akarin-Cloudflare-Kit requires secrets.AKARIN_KIT_TOKEN."
+            exit 0
+          fi
+          git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          npm ci
+          npm run typecheck
+          npm test
 
   verify-supervisor:
     runs-on: ubuntu-latest
@@ -240,12 +247,13 @@ jobs:
         id: cf_check
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$AKARIN_KIT_TOKEN" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Cloudflare CloudServer deploy (CLOUDFLARE_API_TOKEN secret not configured)."
+            echo "::notice::Skipping Cloudflare CloudServer deploy (requires secrets.CLOUDFLARE_API_TOKEN and secrets.AKARIN_KIT_TOKEN)."
           fi
 
       - uses: actions/checkout@v6
@@ -268,7 +276,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.cf_check.outputs.enabled == 'true'
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Deploy CloudServer + Web Console
         if: steps.cf_check.outputs.enabled == 'true'
@@ -276,7 +284,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
         run: |
-          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
           npm ci
           npm run deploy

@@ -46,12 +46,19 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Rewrite GitHub SSH dep URLs to HTTPS for CI
-        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          node-version: '24'
+      - name: Verify CloudServer (requires AKARIN_KIT_TOKEN for private dependency)
+        env:
+          AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
+        run: |
+          if [ -z "$AKARIN_KIT_TOKEN" ]; then
+            echo "::notice::Skipping CloudServer npm ci/test because private dependency AkarinServer/Akarin-Cloudflare-Kit requires secrets.AKARIN_KIT_TOKEN."
+            exit 0
+          fi
+          git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          npm ci
+          npm run typecheck
+          npm test
 
   supervisor:
     runs-on: ubuntu-latest

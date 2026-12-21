@@ -93,7 +93,7 @@ The release workflow ([`.github/workflows/release.yml`](.github/workflows/releas
    - Verifies `Kiosk`, `Manager` (including Flutter Web WASM), `CloudServer`, and `Supervisor` in parallel;
    - Builds signed release APKs (`SecGo-Kiosk`, `SecGo-Manager`, `SecGo-Supervisor`) using the fixed release keystore secrets;
    - Generates `ota-manifest.json` for unattended Supervisor app OTA and publishes a GitHub Release with auto-generated release notes;
-   - Automatically deploys `CloudServer` + Web WASM Console if `CLOUDFLARE_API_TOKEN` is configured in repository Secrets (otherwise deploy manually via `cd CloudServer && npm run deploy`).
+   - Automatically runs CloudServer checks and deploys `CloudServer` + Web WASM Console if `AKARIN_KIT_TOKEN` (read access to private `Akarin-Cloudflare-Kit`) and `CLOUDFLARE_API_TOKEN` are configured in repository Secrets (otherwise deploy locally via `cd CloudServer && npm run deploy`).
 
 ---
 
