@@ -157,12 +157,26 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   if (pathname === "/api/session" && request.method === "POST") {
     const body = await readJson(request, 16_384);
     const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+    const oidcConfig = createOidcConfigFromEnv(env);
+    if (
+      oidcConfig.microsoft &&
+      (!oidcConfig.microsoft.tenantId ||
+        env.MICROSOFT_TENANT_ID?.trim().toLowerCase() === "common")
+    ) {
+      oidcConfig.microsoft.tenantId = undefined;
+      oidcConfig.microsoft.allowMultiTenant = true;
+    }
     const verified = await verifyOidcToken(provider, body.idToken, {
-      ...createOidcConfigFromEnv(env),
+      ...oidcConfig,
       onUpstreamError: (p, code) => logger.warn("oidc_upstream_error", { provider: p, code }),
     });
     if (!verified.ok) {
-      return jsonResponse({ error: verified.reason }, verified.status);
+      logger.warn("oidc_login_rejected", {
+        provider,
+        reason: verified.reason,
+        detail: verified.detail,
+      });
+      return jsonResponse({ error: verified.detail || verified.reason }, verified.status);
     }
 
     const device = typeof body.device === "string" && body.device.trim()

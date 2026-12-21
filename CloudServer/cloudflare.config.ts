@@ -29,7 +29,10 @@ export default defineConfig({
         "210125550439-vk8915j2gkintlhj75vscth5bdv55l9a.apps.googleusercontent.com,210125550439-cq0jeo1lqi37vc58t1kois969t06it1e.apps.googleusercontent.com",
       ),
       GOOGLE_OWNER_SUB: bindings.text("105020345408214680811"),
-      OWNER_EMAILS: bindings.text("me@akarin.moe"),
+      GOOGLE_ALLOWED_EMAILS: bindings.text("me@akarin.moe"),
+      MICROSOFT_CLIENT_ID: bindings.text("8feed48a-822a-4308-981c-7909d032de83"),
+      MICROSOFT_TENANT_ID: bindings.text("common"),
+      MICROSOFT_ALLOWED_EMAILS: bindings.text("me@akarin.moe"),
       ALLOWED_ORIGINS: bindings.text("https://secgo.akarin.moe"),
     },
     exports: {
