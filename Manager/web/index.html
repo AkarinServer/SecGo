@@ -13,6 +13,20 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
   <title>SecGo Cloud Manager</title>
   <link rel="manifest" href="manifest.json">
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (reg) { reg.unregister(); });
+      }).catch(function () {});
+    }
+    if ('caches' in window) {
+      caches.keys().then(function (keys) {
+        keys.forEach(function (k) {
+          if (k.indexOf('flutter-') === 0) caches.delete(k);
+        });
+      }).catch(function () {});
+    }
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>

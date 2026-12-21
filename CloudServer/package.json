@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
-    "prepare:web": "rm -rf ../Manager/build/web/assets/.env ../Manager/build/web/assets/NOTICES ../Manager/build/web/canvaskit ../Manager/build/web/.last_build_id && find ../Manager/build/web -name '*.map' -o -name '*.symbols' | xargs rm -f",
+    "prepare:web": "node scripts/prepare-web.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "deploy": "npm run prepare:web && cf deploy"
