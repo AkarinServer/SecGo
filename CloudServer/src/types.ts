@@ -10,7 +10,8 @@ export type JsonObject = { [key: string]: JsonValue };
 
 export interface Env extends StandardOidcEnv {
   STORE_HUB: DurableObjectNamespace<StoreHub>;
-  R2_BUCKET: R2Bucket;
+  /** Optional R2 bucket; when omitted, payment QRs and DB backups are stored in DO SQLite. */
+  R2_BUCKET?: R2Bucket;
   /** Comma-separated allowed CORS origins (e.g. Cloudflare Pages Flutter Web URL). */
   ALLOWED_ORIGINS?: string;
   /** Secret used for S3-key-free temporary Worker download/upload URLs. */

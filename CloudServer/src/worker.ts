@@ -38,6 +38,8 @@ const AUTH_HUB_NAME = "__auth__";
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX_QR_BYTES = 5 * 1024 * 1024; // 5 MiB
 const MAX_BACKUP_BYTES = 95 * 1024 * 1024; // 95 MiB (stay under Workers 100 MiB cap)
+const MAX_SQLITE_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MiB when stored in DO SQLite chunks
+const SQLITE_BACKUP_CHUNK_BYTES = 512 * 1024; // 512 KiB per SQLite BLOB row
 const VALID_COMMAND_TYPES = new Set<DeviceCommandType>([
   "reboot",
   "ota_check",
@@ -98,6 +100,47 @@ function isSafeId(id: string): boolean {
 
 function sanitizeR2KeySegment(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+async function buildBackupDownloadResponse(
+  env: Env,
+  hub: ReturnType<typeof getStoreHub>,
+  meta: { id: string; deviceId: string; r2Key: string; sizeBytes: number; sha256: string },
+): Promise<Response> {
+  const filename = `${meta.deviceId}_${meta.id}.db`;
+  if (env.R2_BUCKET && !meta.r2Key.startsWith("sqlite:")) {
+    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key, {
+      downloadFilename: filename,
+    });
+    return resp ?? jsonResponse({ error: "Backup object missing in R2" }, 404);
+  }
+  const chunkCount = await hub.getBackupChunkCount(meta.id);
+  if (chunkCount <= 0) {
+    return jsonResponse({ error: "Backup data missing in SQLite" }, 404);
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        for (let i = 0; i < chunkCount; i++) {
+          const chunk = await hub.getBackupChunk(meta.id, i);
+          if (chunk) controller.enqueue(new Uint8Array(chunk));
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/x-sqlite3",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Length": String(meta.sizeBytes),
+      "X-Sha256": meta.sha256,
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 async function handleRequest(request: Request, env: Env): Promise<Response> {
@@ -167,10 +210,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     const hub = getStoreHub(env, storeId);
     const meta = await hub.getBackupMeta(backupId);
     if (!meta) return jsonResponse({ error: "Backup not found" }, 404);
-    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key, {
-      downloadFilename: `${meta.deviceId}_${backupId}.db`,
-    });
-    return resp ?? jsonResponse({ error: "Backup object missing in R2" }, 404);
+    return buildBackupDownloadResponse(env, hub, meta);
   }
 
   // ==================== 3. Admin Session Management ====================
@@ -361,8 +401,20 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     }
     const meta = await hub.getDeviceQrMeta(deviceId, provider);
     if (!meta) return jsonResponse({ error: "QR not found" }, 404);
-    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key);
-    return resp ?? jsonResponse({ error: "QR binary missing in R2" }, 404);
+    if (env.R2_BUCKET && !meta.r2Key.startsWith("sqlite:")) {
+      const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key);
+      return resp ?? jsonResponse({ error: "QR binary missing in R2" }, 404);
+    }
+    const blob = await hub.getQrBlob(deviceId, provider);
+    if (!blob) return jsonResponse({ error: "QR binary missing" }, 404);
+    return new Response(new Uint8Array(blob), {
+      status: 200,
+      headers: {
+        "Content-Type": meta.contentType || "image/png",
+        "Cache-Control": "no-store",
+        "X-Sha256": meta.sha256,
+      },
+    });
   }
 
   const qrListMatch = /^\/devices\/([^/]+)\/qrs$/.exec(subPath);
@@ -402,17 +454,28 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       actorLabel = `device:${deviceId}`;
     }
 
-    const bytes = await readBytes(request, MAX_BACKUP_BYTES);
+    const maxBytes = env.R2_BUCKET ? MAX_BACKUP_BYTES : MAX_SQLITE_BACKUP_BYTES;
+    const bytes = await readBytes(request, maxBytes);
     if (bytes.byteLength === 0) return jsonResponse({ error: "Empty backup payload" }, 400);
     const sha256 = await sha256Hex(bytes);
     const backupId = `bk_${Date.now()}_${randomToken(6)}`;
-    const r2Key = `stores/${sanitizeR2KeySegment(storeId)}/backups/${sanitizeR2KeySegment(deviceId)}/${backupId}.db`;
+    let r2Key: string;
 
-    await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
-      contentType: "application/x-sqlite3",
-      sha256Hex: sha256,
-      customMetadata: { storeId, deviceId, backupId },
-    });
+    if (env.R2_BUCKET) {
+      r2Key = `stores/${sanitizeR2KeySegment(storeId)}/backups/${sanitizeR2KeySegment(deviceId)}/${backupId}.db`;
+      await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
+        contentType: "application/x-sqlite3",
+        sha256Hex: sha256,
+        customMetadata: { storeId, deviceId, backupId },
+      });
+    } else {
+      r2Key = `sqlite:${backupId}`;
+      let chunkIndex = 0;
+      for (let offset = 0; offset < bytes.byteLength; offset += SQLITE_BACKUP_CHUNK_BYTES) {
+        const end = Math.min(offset + SQLITE_BACKUP_CHUNK_BYTES, bytes.byteLength);
+        await hub.putBackupChunk(backupId, chunkIndex++, bytes.subarray(offset, end));
+      }
+    }
     const saved = await hub.recordBackup({
       id: backupId,
       deviceId,
@@ -527,13 +590,19 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     if (bytes.byteLength === 0) return jsonResponse({ error: "Empty QR image" }, 400);
     const sha256 = await sha256Hex(bytes);
     const contentType = request.headers.get("Content-Type") || "image/png";
-    const r2Key = `stores/${sanitizeR2KeySegment(storeId)}/qrs/${sanitizeR2KeySegment(deviceId)}/${sanitizeR2KeySegment(provider)}`;
+    let r2Key: string;
 
-    await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
-      contentType,
-      sha256Hex: sha256,
-      customMetadata: { storeId, deviceId, provider },
-    });
+    if (env.R2_BUCKET) {
+      r2Key = `stores/${sanitizeR2KeySegment(storeId)}/qrs/${sanitizeR2KeySegment(deviceId)}/${sanitizeR2KeySegment(provider)}`;
+      await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
+        contentType,
+        sha256Hex: sha256,
+        customMetadata: { storeId, deviceId, provider },
+      });
+    } else {
+      r2Key = `sqlite:qr:${deviceId}:${provider}`;
+      await hub.putQrBlob(deviceId, provider, bytes);
+    }
     const res = await hub.upsertDeviceQrMeta({ deviceId, provider, r2Key, contentType, sha256 });
     return jsonResponse({ ok: true, provider, sha256, ...res });
   }
@@ -542,7 +611,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     const deviceId = decodeURIComponent(qrItemMatch[1]!);
     const provider = decodeURIComponent(qrItemMatch[2]!).trim().toLowerCase();
     const res = await hub.deleteDeviceQrMeta(deviceId, provider);
-    if (res.deletedR2Key) {
+    if (env.R2_BUCKET && res.deletedR2Key && !res.deletedR2Key.startsWith("sqlite:")) {
       await R2ObjectHelper.delete(env.R2_BUCKET, res.deletedR2Key);
     }
     return jsonResponse({ ok: true, deleted: res.deletedR2Key !== null, rev: res.rev });
@@ -570,10 +639,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       });
       return jsonResponse({ url: signed, sha256: meta.sha256, sizeBytes: meta.sizeBytes });
     }
-    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key, {
-      downloadFilename: `${meta.deviceId}_${backupId}.db`,
-    });
-    return resp ?? jsonResponse({ error: "Backup missing in R2" }, 404);
+    return buildBackupDownloadResponse(env, hub, meta);
   }
 
   if (subPath === "/ota/presign" && request.method === "POST") {

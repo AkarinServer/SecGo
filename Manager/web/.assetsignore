@@ -1,0 +1,6 @@
+assets/.env
+assets/NOTICES
+canvaskit/
+*.map
+*.symbols
+.last_build_id

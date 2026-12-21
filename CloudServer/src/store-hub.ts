@@ -274,6 +274,28 @@ export class StoreHub extends DurableObject<Env> {
           `);
         },
       },
+      {
+        version: 2,
+        name: "sqlite_blob_storage",
+        up: (sql) => {
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS qr_blobs (
+              device_id TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              data BLOB NOT NULL,
+              PRIMARY KEY (device_id, provider)
+            )
+          `);
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS backup_blobs (
+              backup_id TEXT NOT NULL,
+              chunk_index INTEGER NOT NULL,
+              data BLOB NOT NULL,
+              PRIMARY KEY (backup_id, chunk_index)
+            )
+          `);
+        },
+      },
     ]);
   }
 
@@ -1024,6 +1046,11 @@ export class StoreHub extends DurableObject<Env> {
         deviceId,
         provider,
       );
+      this.sql.exec(
+        "DELETE FROM qr_blobs WHERE device_id = ? AND provider = ?",
+        deviceId,
+        provider,
+      );
       const st = this.sql
         .exec("SELECT qr_rev FROM device_state WHERE device_id = ?", deviceId)
         .toArray()[0] as { qr_rev: number } | undefined;
@@ -1128,6 +1155,53 @@ export class StoreHub extends DurableObject<Env> {
           sha256: row.sha256,
         }
       : null;
+  }
+
+  // ==================== SQLite BLOB Storage Fallback (When R2 Is Not Enabled) ====================
+
+  putQrBlob(deviceId: string, provider: string, bytes: Uint8Array): void {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO qr_blobs (device_id, provider, data) VALUES (?, ?, ?)",
+      deviceId,
+      provider,
+      bytes,
+    );
+  }
+
+  getQrBlob(deviceId: string, provider: string): Uint8Array | null {
+    const row = this.sql
+      .exec("SELECT data FROM qr_blobs WHERE device_id = ? AND provider = ?", deviceId, provider)
+      .toArray()[0] as { data: ArrayBuffer | Uint8Array } | undefined;
+    if (!row?.data) return null;
+    return row.data instanceof Uint8Array ? row.data : new Uint8Array(row.data);
+  }
+
+  putBackupChunk(backupId: string, chunkIndex: number, bytes: Uint8Array): void {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO backup_blobs (backup_id, chunk_index, data) VALUES (?, ?, ?)",
+      backupId,
+      chunkIndex,
+      bytes,
+    );
+  }
+
+  getBackupChunkCount(backupId: string): number {
+    const row = this.sql
+      .exec("SELECT COUNT(*) AS cnt FROM backup_blobs WHERE backup_id = ?", backupId)
+      .toArray()[0] as { cnt: number } | undefined;
+    return row?.cnt ?? 0;
+  }
+
+  getBackupChunk(backupId: string, chunkIndex: number): Uint8Array | null {
+    const row = this.sql
+      .exec(
+        "SELECT data FROM backup_blobs WHERE backup_id = ? AND chunk_index = ?",
+        backupId,
+        chunkIndex,
+      )
+      .toArray()[0] as { data: ArrayBuffer | Uint8Array } | undefined;
+    if (!row?.data) return null;
+    return row.data instanceof Uint8Array ? row.data : new Uint8Array(row.data);
   }
 
   // ==================== PITR (30-Day Store State Recovery) ====================
