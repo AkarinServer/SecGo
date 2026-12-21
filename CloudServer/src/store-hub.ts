@@ -296,6 +296,21 @@ export class StoreHub extends DurableObject<Env> {
           `);
         },
       },
+      {
+        version: 3,
+        name: "admin_allowlist",
+        up: (sql) => {
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS admin_allowlist (
+              provider TEXT NOT NULL,
+              email TEXT NOT NULL,
+              added_by TEXT NOT NULL,
+              added_at INTEGER NOT NULL,
+              PRIMARY KEY (provider, email)
+            )
+          `);
+        },
+      },
     ]);
   }
 
@@ -360,6 +375,63 @@ export class StoreHub extends DurableObject<Env> {
     const revoked = this.sessions.revokeByDevice(device);
     this.sockets.closeByTokenHashes(revoked, 1008, "Session revoked");
     return { revokedCount: revoked.size };
+  }
+
+  // ==================== Dynamic Admin Email Allowlist (on __auth__ hub) ====================
+
+  listAdminAllowlist(): Array<{
+    provider: string;
+    email: string;
+    addedBy: string;
+    addedAt: number;
+  }> {
+    const rows = this.sql
+      .exec(
+        "SELECT provider, email, added_by, added_at FROM admin_allowlist ORDER BY added_at DESC, email ASC",
+      )
+      .toArray() as Array<{
+      provider: string;
+      email: string;
+      added_by: string;
+      added_at: number;
+    }>;
+    return rows.map((r) => ({
+      provider: r.provider,
+      email: r.email,
+      addedBy: r.added_by,
+      addedAt: r.added_at,
+    }));
+  }
+
+  addAdminAllowlist(input: { provider: string; email: string; addedBy: string }): {
+    provider: string;
+    email: string;
+    addedBy: string;
+    addedAt: number;
+  } {
+    const provider = input.provider.trim().toLowerCase();
+    const email = input.email.trim().toLowerCase();
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT OR REPLACE INTO admin_allowlist (provider, email, added_by, added_at)
+       VALUES (?, ?, ?, ?)`,
+      provider,
+      email,
+      input.addedBy,
+      now,
+    );
+    return { provider, email, addedBy: input.addedBy, addedAt: now };
+  }
+
+  removeAdminAllowlist(provider: string, email: string): boolean {
+    const p = provider.trim().toLowerCase();
+    const e = email.trim().toLowerCase();
+    const existing = this.sql
+      .exec("SELECT 1 FROM admin_allowlist WHERE provider = ? AND email = ?", p, e)
+      .toArray();
+    if (existing.length === 0) return false;
+    this.sql.exec("DELETE FROM admin_allowlist WHERE provider = ? AND email = ?", p, e);
+    return true;
   }
 
   // ==================== Barcode Cache (stored on __auth__ hub) ====================

@@ -158,13 +158,31 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     const body = await readJson(request, 16_384);
     const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
     const oidcConfig = createOidcConfigFromEnv(env);
-    if (
-      oidcConfig.microsoft &&
-      (!oidcConfig.microsoft.tenantId ||
-        env.MICROSOFT_TENANT_ID?.trim().toLowerCase() === "common")
-    ) {
-      oidcConfig.microsoft.tenantId = undefined;
-      oidcConfig.microsoft.allowMultiTenant = true;
+    const dynamicEntries = await authHub.listAdminAllowlist();
+    if (oidcConfig.google) {
+      const mergedGoogle = new Set<string>([
+        ...(oidcConfig.google.allowedEmails ?? []),
+        ...dynamicEntries
+          .filter((e) => e.provider === "all" || e.provider === "google")
+          .map((e) => e.email),
+      ]);
+      oidcConfig.google.allowedEmails = [...mergedGoogle];
+    }
+    if (oidcConfig.microsoft) {
+      const mergedMs = new Set<string>([
+        ...(oidcConfig.microsoft.allowedEmails ?? []),
+        ...dynamicEntries
+          .filter((e) => e.provider === "all" || e.provider === "microsoft")
+          .map((e) => e.email),
+      ]);
+      oidcConfig.microsoft.allowedEmails = [...mergedMs];
+      if (
+        !oidcConfig.microsoft.tenantId ||
+        env.MICROSOFT_TENANT_ID?.trim().toLowerCase() === "common"
+      ) {
+        oidcConfig.microsoft.tenantId = undefined;
+        oidcConfig.microsoft.allowMultiTenant = true;
+      }
     }
     const verified = await verifyOidcToken(provider, body.idToken, {
       ...oidcConfig,
@@ -245,6 +263,53 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     }
     const res = await authHub.revokeAdminDevice(device);
     return jsonResponse({ ok: true, ...res });
+  }
+
+  // ==================== 3.5 Admin Allowlist Management ====================
+  if (pathname === "/api/admin/allowlist") {
+    const auth = await authAdmin(request, env);
+    if (!auth.ok) return auth.response;
+
+    if (request.method === "GET") {
+      const cfg = createOidcConfigFromEnv(env);
+      const dynamic = await authHub.listAdminAllowlist();
+      return jsonResponse({
+        bootstrap: {
+          google: cfg.google?.allowedEmails ?? [],
+          microsoft: cfg.microsoft?.allowedEmails ?? [],
+        },
+        dynamic,
+      });
+    }
+
+    if (request.method === "POST") {
+      const body = await readJson(request, 4096);
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      const provider =
+        typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "all";
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse({ error: "Invalid email address" }, 400);
+      }
+      if (provider !== "all" && provider !== "google" && provider !== "microsoft") {
+        return jsonResponse({ error: "Provider must be all, google, or microsoft" }, 400);
+      }
+      const entry = await authHub.addAdminAllowlist({
+        provider,
+        email,
+        addedBy: auth.principal.subject,
+      });
+      return jsonResponse({ ok: true, entry });
+    }
+
+    if (request.method === "DELETE") {
+      const provider = (url.searchParams.get("provider") ?? "all").trim().toLowerCase();
+      const email = (url.searchParams.get("email") ?? "").trim().toLowerCase();
+      if (!email) {
+        return jsonResponse({ error: "Missing email query parameter" }, 400);
+      }
+      const deleted = await authHub.removeAdminAllowlist(provider, email);
+      return jsonResponse({ ok: true, deleted });
+    }
   }
 
   // ==================== 4. AliCloud Barcode Proxy (Cached in DO SQLite) ====================

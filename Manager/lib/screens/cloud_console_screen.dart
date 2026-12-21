@@ -601,6 +601,168 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
     }
   }
 
+  Future<void> _showAdminAllowlistDialog() async {
+    final emailCtrl = TextEditingController();
+    var selectedProvider = 'all';
+    var loading = true;
+    String? err;
+    var bootstrapGoogle = <String>[];
+    var bootstrapMicrosoft = <String>[];
+    var dynamicEntries = <({String provider, String email, String addedBy, int addedAt})>[];
+
+    Future<void> reload(StateSetter setModalState) async {
+      setModalState(() {
+        loading = true;
+        err = null;
+      });
+      try {
+        final data = await _api.getAdminAllowlist();
+        setModalState(() {
+          bootstrapGoogle = data.bootstrapGoogle;
+          bootstrapMicrosoft = data.bootstrapMicrosoft;
+          dynamicEntries = data.dynamicEntries;
+          loading = false;
+        });
+      } catch (e) {
+        setModalState(() {
+          loading = false;
+          err = e.toString();
+        });
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        var initialized = false;
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (!initialized) {
+              initialized = true;
+              unawaited(reload(setModalState));
+            }
+            final bootstrapAll = <String>{...bootstrapGoogle, ...bootstrapMicrosoft}.toList()..sort();
+            return AlertDialog(
+              title: const Text('管理员登录白名单'),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: emailCtrl,
+                              decoration: const InputDecoration(
+                                labelText: '新增允许登录的邮箱',
+                                hintText: 'user@example.com',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          DropdownButton<String>(
+                            value: selectedProvider,
+                            items: const [
+                              DropdownMenuItem(value: 'all', child: Text('全部')),
+                              DropdownMenuItem(value: 'google', child: Text('Google')),
+                              DropdownMenuItem(value: 'microsoft', child: Text('Microsoft')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) setModalState(() => selectedProvider = v);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: loading
+                                ? null
+                                : () async {
+                                    final email = emailCtrl.text.trim();
+                                    if (email.isEmpty) return;
+                                    try {
+                                      await _api.addAdminAllowlistEmail(
+                                        email: email,
+                                        provider: selectedProvider,
+                                      );
+                                      emailCtrl.clear();
+                                      await reload(setModalState);
+                                    } catch (e) {
+                                      setModalState(() => err = e.toString());
+                                    }
+                                  },
+                            child: const Text('添加'),
+                          ),
+                        ],
+                      ),
+                      if (err != null) ...[
+                        const SizedBox(height: 8),
+                        Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                      ],
+                      const SizedBox(height: 16),
+                      if (loading)
+                        const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
+                      else ...[
+                        const Text('动态白名单（可随时增删）', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 6),
+                        if (dynamicEntries.isEmpty)
+                          const Text('暂无动态添加的邮箱', style: TextStyle(color: Colors.grey, fontSize: 12))
+                        else
+                          ...dynamicEntries.map((entry) => ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.person_outline, size: 20),
+                                title: Text(entry.email),
+                                subtitle: Text(
+                                  entry.provider == 'all'
+                                      ? 'Google + Microsoft'
+                                      : entry.provider.toUpperCase(),
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                  onPressed: () async {
+                                    await _api.removeAdminAllowlistEmail(
+                                      email: entry.email,
+                                      provider: entry.provider,
+                                    );
+                                    await reload(setModalState);
+                                  },
+                                ),
+                              )),
+                        const Divider(height: 24),
+                        const Text('系统保底管理员（防误删锁定，来自部署配置）',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: bootstrapAll
+                              .map((e) => Chip(
+                                    avatar: const Icon(Icons.lock_outline, size: 14),
+                                    label: Text(e, style: const TextStyle(fontSize: 12)),
+                                  ))
+                              .toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+              ],
+            );
+          },
+        );
+      },
+    );
+    emailCtrl.dispose();
+  }
+
   // ==================== Store Switcher ====================
 
   Future<void> _showSwitchStoreDialog() async {
@@ -670,6 +832,11 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
             label: Text(_wsConnected ? 'WS 实时' : 'WS 离线', style: const TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 6),
+          IconButton(
+            tooltip: '管理员登录白名单',
+            icon: const Icon(Icons.admin_panel_settings_outlined),
+            onPressed: _showAdminAllowlistDialog,
+          ),
           IconButton(
             tooltip: '切换门店',
             icon: const Icon(Icons.store_mall_directory_outlined),

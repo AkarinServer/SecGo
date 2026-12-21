@@ -193,6 +193,71 @@ class CloudApiClient {
     return WebSocketChannel.connect(wsUri);
   }
 
+  // ==================== Admin Allowlist Management ====================
+
+  Future<
+      ({
+        List<String> bootstrapGoogle,
+        List<String> bootstrapMicrosoft,
+        List<({String provider, String email, String addedBy, int addedAt})> dynamicEntries,
+      })> getAdminAllowlist() async {
+    final s = _requireSession();
+    final resp = await _client
+        .get(Uri.parse('${s.baseUrl}/api/admin/allowlist'), headers: _authHeaders(s))
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final bootstrap = data['bootstrap'] is Map
+        ? Map<String, dynamic>.from(data['bootstrap'] as Map)
+        : const <String, dynamic>{};
+    final dynRaw = data['dynamic'] is List ? data['dynamic'] as List : const [];
+    return (
+      bootstrapGoogle: (bootstrap['google'] is List)
+          ? (bootstrap['google'] as List).map((e) => e.toString()).toList()
+          : <String>[],
+      bootstrapMicrosoft: (bootstrap['microsoft'] is List)
+          ? (bootstrap['microsoft'] as List).map((e) => e.toString()).toList()
+          : <String>[],
+      dynamicEntries: dynRaw.whereType<Map>().map((m) {
+        return (
+          provider: m['provider']?.toString() ?? 'all',
+          email: m['email']?.toString() ?? '',
+          addedBy: m['addedBy']?.toString() ?? '',
+          addedAt: (m['addedAt'] as num?)?.toInt() ?? 0,
+        );
+      }).toList(),
+    );
+  }
+
+  Future<void> addAdminAllowlistEmail({
+    required String email,
+    String provider = 'all',
+  }) async {
+    final s = _requireSession();
+    final resp = await _client
+        .post(
+          Uri.parse('${s.baseUrl}/api/admin/allowlist'),
+          headers: _authHeaders(s, contentType: 'application/json'),
+          body: jsonEncode({'email': email.trim(), 'provider': provider}),
+        )
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+  }
+
+  Future<void> removeAdminAllowlistEmail({
+    required String email,
+    required String provider,
+  }) async {
+    final s = _requireSession();
+    final uri = Uri.parse('${s.baseUrl}/api/admin/allowlist').replace(
+      queryParameters: {'email': email.trim(), 'provider': provider},
+    );
+    final resp = await _client
+        .delete(uri, headers: _authHeaders(s))
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+  }
+
   // ==================== Barcode Proxy (AliCloud cached on CloudServer) ====================
 
   Future<Product?> lookupBarcode(String barcode) async {
