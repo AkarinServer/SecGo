@@ -7,6 +7,7 @@ export default defineConfig({
     entrypoint: "src/worker.ts",
     domains: ["secgo.akarin.moe"],
     assets: {
+      htmlHandling: "none",
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*", "/health"],
     },

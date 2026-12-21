@@ -58,6 +58,12 @@ class CloudAuthService extends ChangeNotifier {
 
   static final CloudAuthService instance = CloudAuthService._();
 
+  static const String builtInBaseUrl = 'https://secgo.akarin.moe';
+  static const String builtInGoogleClientId =
+      '210125550439-vk8915j2gkintlhj75vscth5bdv55l9a.apps.googleusercontent.com';
+  static const String builtInMicrosoftClientId = '8feed48a-822a-4308-981c-7909d032de83';
+  static const String builtInMicrosoftTenantId = 'common';
+
   static const String _keyBaseUrl = 'secgo_cloud_base_url';
   static const String _keyStoreId = 'secgo_cloud_store_id';
   static const String _keyToken = 'secgo_cloud_token';
@@ -70,9 +76,13 @@ class CloudAuthService extends ChangeNotifier {
   static const String _keyMsTenantId = 'secgo_cloud_ms_tenant_id';
 
   CloudSession? _session;
-  String _baseUrl = '';
+  String _baseUrl = builtInBaseUrl;
   String _storeId = 'default';
-  CloudOidcClientConfig _oidcConfig = const CloudOidcClientConfig();
+  CloudOidcClientConfig _oidcConfig = const CloudOidcClientConfig(
+    googleClientId: builtInGoogleClientId,
+    microsoftClientId: builtInMicrosoftClientId,
+    microsoftTenantId: builtInMicrosoftTenantId,
+  );
   bool _initialized = false;
 
   CloudSession? get session => (_session != null && !_session!.isExpired) ? _session : null;
@@ -80,6 +90,14 @@ class CloudAuthService extends ChangeNotifier {
   String get baseUrl => _baseUrl;
   String get storeId => _storeId;
   CloudOidcClientConfig get oidcConfig => _oidcConfig;
+
+  static String _nonEmpty(String? primary, String fallback, String builtIn) {
+    final p = primary?.trim() ?? '';
+    if (p.isNotEmpty) return p;
+    final f = fallback.trim();
+    if (f.isNotEmpty) return f;
+    return builtIn;
+  }
 
   Future<void> init({
     String defaultBaseUrl = '',
@@ -89,18 +107,32 @@ class CloudAuthService extends ChangeNotifier {
   }) async {
     if (_initialized) return;
     final prefs = await SharedPreferences.getInstance();
-    _baseUrl = (prefs.getString(_keyBaseUrl) ?? defaultBaseUrl)
-        .trim()
-        .replaceAll(RegExp(r'/+$'), '');
-    _storeId = (prefs.getString(_keyStoreId) ?? 'default').trim();
-    if (_storeId.isEmpty) _storeId = 'default';
+    final webOrigin = (kIsWeb && (Uri.base.scheme == 'https' || Uri.base.scheme == 'http'))
+        ? Uri.base.origin
+        : '';
+    _baseUrl = _nonEmpty(
+      prefs.getString(_keyBaseUrl),
+      defaultBaseUrl.isNotEmpty ? defaultBaseUrl : webOrigin,
+      builtInBaseUrl,
+    ).replaceAll(RegExp(r'/+$'), '');
+    _storeId = _nonEmpty(prefs.getString(_keyStoreId), 'default', 'default');
 
     _oidcConfig = CloudOidcClientConfig(
-      googleClientId: (prefs.getString(_keyGoogleClientId) ?? defaultGoogleClientId).trim(),
-      microsoftClientId: (prefs.getString(_keyMsClientId) ?? defaultMicrosoftClientId).trim(),
-      microsoftTenantId: (prefs.getString(_keyMsTenantId) ?? defaultMicrosoftTenantId).trim().isEmpty
-          ? 'common'
-          : (prefs.getString(_keyMsTenantId) ?? defaultMicrosoftTenantId).trim(),
+      googleClientId: _nonEmpty(
+        prefs.getString(_keyGoogleClientId),
+        defaultGoogleClientId,
+        builtInGoogleClientId,
+      ),
+      microsoftClientId: _nonEmpty(
+        prefs.getString(_keyMsClientId),
+        defaultMicrosoftClientId,
+        builtInMicrosoftClientId,
+      ),
+      microsoftTenantId: _nonEmpty(
+        prefs.getString(_keyMsTenantId),
+        defaultMicrosoftTenantId,
+        builtInMicrosoftTenantId,
+      ),
     );
 
     final token = (prefs.getString(_keyToken) ?? '').trim();

@@ -73,23 +73,11 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   List<CloudBackupInfo> _backups = [];
   String? _latestPitrBookmark;
 
-  // Sign-in form controllers
-  late final TextEditingController _urlCtrl;
-  late final TextEditingController _storeCtrl;
-  late final TextEditingController _googleClientCtrl;
-  late final TextEditingController _msClientCtrl;
-  late final TextEditingController _msTenantCtrl;
-  final TextEditingController _manualTokenCtrl = TextEditingController();
   bool _signingIn = false;
 
   @override
   void initState() {
     super.initState();
-    _urlCtrl = TextEditingController(text: _auth.baseUrl);
-    _storeCtrl = TextEditingController(text: _auth.storeId);
-    _googleClientCtrl = TextEditingController(text: _auth.oidcConfig.googleClientId);
-    _msClientCtrl = TextEditingController(text: _auth.oidcConfig.microsoftClientId);
-    _msTenantCtrl = TextEditingController(text: _auth.oidcConfig.microsoftTenantId);
     _auth.addListener(_onAuthChanged);
     if (_auth.isSignedIn) {
       _connectWebSocket();
@@ -101,12 +89,6 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   void dispose() {
     _auth.removeListener(_onAuthChanged);
     _disconnectWebSocket();
-    _urlCtrl.dispose();
-    _storeCtrl.dispose();
-    _googleClientCtrl.dispose();
-    _msClientCtrl.dispose();
-    _msTenantCtrl.dispose();
-    _manualTokenCtrl.dispose();
     super.dispose();
   }
 
@@ -266,31 +248,15 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   // ==================== Sign-In Actions ====================
 
   Future<void> _signInWithProvider(String provider) async {
-    final baseUrl = _urlCtrl.text.trim();
-    final storeId = _storeCtrl.text.trim().isEmpty ? 'default' : _storeCtrl.text.trim();
-    final clientId = provider == 'google' ? _googleClientCtrl.text.trim() : _msClientCtrl.text.trim();
-    final tenantId = _msTenantCtrl.text.trim().isEmpty ? 'common' : _msTenantCtrl.text.trim();
-
-    if (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
-      _toast('请先填写有效的 CloudServer 地址（如 https://secgo-cloud.xxx.workers.dev）');
-      return;
-    }
-
-    await _auth.saveServerConfig(
-      baseUrl: baseUrl,
-      storeId: storeId,
-      googleClientId: _googleClientCtrl.text.trim(),
-      microsoftClientId: _msClientCtrl.text.trim(),
-      microsoftTenantId: tenantId,
-    );
+    final baseUrl = _auth.baseUrl.isNotEmpty ? _auth.baseUrl : CloudAuthService.builtInBaseUrl;
+    final storeId = _auth.storeId.isNotEmpty ? _auth.storeId : 'default';
+    final clientId = provider == 'google'
+        ? _auth.oidcConfig.googleClientId
+        : _auth.oidcConfig.microsoftClientId;
+    final tenantId = _auth.oidcConfig.microsoftTenantId;
 
     if (!supportsWebOidcPopup) {
-      _toast('原生端请使用下方 OIDC ID Token / Session Token 快捷登录，或在浏览器打开 Web 后台弹窗登录');
-      return;
-    }
-
-    if (clientId.isEmpty) {
-      _toast('请填写 ${provider == 'google' ? 'Google' : 'Microsoft'} Client ID');
+      _toast('请在浏览器打开 $baseUrl 完成登录');
       return;
     }
 
@@ -302,7 +268,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
         tenantId: tenantId,
       );
       if (idToken == null || idToken.isEmpty) {
-        _toast('登录已取消或未获取到 id_token');
+        _toast('登录已取消');
         return;
       }
       final res = await _auth.signInWithOidcToken(
@@ -313,31 +279,13 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
         label: 'SecGo Web Console',
       );
       if (!res.ok) {
-        _toast('云端鉴权失败：${res.error}');
-      } else {
-        _toast('登录成功');
+        _toast('登录失败：${res.error}');
       }
     } catch (e) {
       _toast('登录出错：$e');
     } finally {
       if (mounted) setState(() => _signingIn = false);
     }
-  }
-
-  Future<void> _signInWithDirectToken() async {
-    final baseUrl = _urlCtrl.text.trim();
-    final storeId = _storeCtrl.text.trim().isEmpty ? 'default' : _storeCtrl.text.trim();
-    final token = _manualTokenCtrl.text.trim();
-    if (!baseUrl.startsWith('http')) {
-      _toast('请输入有效的 CloudServer URL');
-      return;
-    }
-    if (token.isEmpty) {
-      _toast('请输入管理员 Session Token');
-      return;
-    }
-    await _auth.setDirectSession(baseUrl: baseUrl, storeId: storeId, token: token);
-    _manualTokenCtrl.clear();
   }
 
   // ==================== Device & Remote Command Actions ====================
@@ -770,118 +718,48 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   }
 
   Widget _buildSignInScaffold(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('SecGo Cloud 登录 (Cloudflare)')),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: ListView(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
             padding: const EdgeInsets.all(24),
-            children: [
-              const Icon(Icons.cloud_outlined, size: 52, color: Colors.blue),
-              const SizedBox(height: 12),
-              Text(
-                '连接到 SecGo CloudServer',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                '支持 Google / Microsoft OIDC 零密码登录，远程监控与控制所有门店收银机。',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
-              ),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'CloudServer URL',
-                  hintText: 'https://secgo-cloud.your-account.workers.dev',
-                  border: OutlineInputBorder(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(Icons.storefront_outlined, size: 56, color: theme.colorScheme.primary),
+                const SizedBox(height: 16),
+                Text(
+                  'SecGo',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _storeCtrl,
-                decoration: const InputDecoration(
-                  labelText: '门店 ID (Store ID)',
-                  hintText: 'default',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (supportsWebOidcPopup) ...[
-                ExpansionTile(
-                  title: const Text('OIDC Client ID 设置（可选，也可由构建环境变量注入）'),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: TextField(
-                        controller: _googleClientCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Google OAuth Client ID',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: TextField(
-                        controller: _msClientCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Microsoft Entra Client ID',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    TextField(
-                      controller: _msTenantCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Microsoft Tenant ID',
-                        hintText: 'common / organizations / <tenant-guid>',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                const SizedBox(height: 32),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  onPressed: _signingIn ? null : () => _signInWithProvider('google'),
+                  icon: const Icon(Icons.g_mobiledata, size: 28),
+                  label: const Text('使用 Google 登录'),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _signingIn ? null : () => _signInWithProvider('google'),
-                        icon: const Icon(Icons.login),
-                        label: const Text('Google 登录'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _signingIn ? null : () => _signInWithProvider('microsoft'),
-                        icon: const Icon(Icons.window),
-                        label: const Text('Microsoft 登录'),
-                      ),
-                    ),
-                  ],
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  onPressed: _signingIn ? null : () => _signInWithProvider('microsoft'),
+                  icon: const Icon(Icons.window, size: 20),
+                  label: const Text('使用 Microsoft 登录'),
                 ),
-                const Divider(height: 32),
+                if (_signingIn) ...[
+                  const SizedBox(height: 20),
+                  const Center(child: CircularProgressIndicator()),
+                ],
               ],
-              TextField(
-                controller: _manualTokenCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: '管理员 Session Token（直连 / 原生端快捷登录）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _signingIn ? null : _signInWithDirectToken,
-                icon: const Icon(Icons.vpn_key_outlined),
-                label: const Text('使用 Session Token 连接'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
