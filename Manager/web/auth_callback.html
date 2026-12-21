@@ -1,13 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>SecGo OIDC Sign-In</title>
+  <title>SecGo 登录完成</title>
 </head>
-<body>
-  <p style="font-family:system-ui,sans-serif;text-align:center;margin-top:40px;color:#444;">
-    Completing sign-in...
-  </p>
+<body style="font-family:system-ui,sans-serif;text-align:center;margin-top:48px;color:#334155;">
+  <p id="status">正在完成登录...</p>
   <script>
     (function () {
       var hash = window.location.hash ? window.location.hash.substring(1) : "";
@@ -16,12 +14,45 @@
         type: "secgo_oidc_callback",
         idToken: params.get("id_token") || "",
         state: params.get("state") || "",
-        error: params.get("error_description") || params.get("error") || ""
+        error: params.get("error_description") || params.get("error") || "",
+        ts: Date.now()
       };
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(payload, window.location.origin);
-        window.close();
+      var encoded = JSON.stringify(payload);
+
+      // 1. Direct opener postMessage (when COOP allows)
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(encoded, window.location.origin);
+        }
+      } catch (e) {}
+
+      // 2. BroadcastChannel (COOP-proof same-origin delivery even when window.opener is null)
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          var bc = new BroadcastChannel("secgo_oidc_auth");
+          bc.postMessage(encoded);
+          bc.close();
+        }
+      } catch (e) {}
+
+      // 3. localStorage storage event fallback (COOP-proof)
+      try {
+        localStorage.setItem("secgo_oidc_result", encoded);
+      } catch (e) {}
+
+      var el = document.getElementById("status");
+      if (payload.error) {
+        el.textContent = "登录失败: " + payload.error;
+      } else if (!payload.idToken) {
+        el.textContent = "未收到 id_token，请返回主页面重试。";
+      } else {
+        el.textContent = "登录成功，正在关闭窗口...";
       }
+
+      // Close popup (works even when window.opener was severed by provider COOP)
+      setTimeout(function () {
+        try { window.close(); } catch (e) {}
+      }, 150);
     })();
   </script>
 </body>
