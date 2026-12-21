@@ -27,6 +27,16 @@ void main() {
       buf.feed(character: '6', isEnter: false, nowMs: 1530);
       expect(buf.feed(character: null, isEnter: true, nowMs: 1540), '9876');
     });
+
+    test('drops stale buffered barcode on delayed enter', () {
+      final buf = HidBarcodeBuffer(maxInterKeyMs: 100, minLength: 4);
+      buf.feed(character: '1', isEnter: false, nowMs: 1000);
+      buf.feed(character: '2', isEnter: false, nowMs: 1010);
+      buf.feed(character: '3', isEnter: false, nowMs: 1020);
+      buf.feed(character: '4', isEnter: false, nowMs: 1030);
+      // Enter arrives 10 seconds later -> must not emit stale '1234'
+      expect(buf.feed(character: null, isEnter: true, nowMs: 11030), isNull);
+    });
   });
 
   group('Order status state machine', () {
@@ -87,6 +97,36 @@ void main() {
       expect(parsed.costPrice, 1.1);
       expect(parsed.stock, 24);
       expect(parsed.deleted, isTrue);
+    });
+
+    test('mergeFieldVersions preserves newer price and newer stock concurrently', () {
+      // Kiosk sold 1 unit at t=2000 (stock 10 -> 9), metadata stays at t=1000 (price 3.0)
+      final kioskRow = Product(
+        barcode: '690001',
+        name: '可乐',
+        price: 3.0,
+        lastUpdated: 2000,
+        metaUpdatedAt: 1000,
+        stockUpdatedAt: 2000,
+        stock: 9,
+      );
+      // Manager changed price to 3.5 at t=1500 without changing stock (stockUpdatedAt stays 1000)
+      final managerPush = Product(
+        barcode: '690001',
+        name: '可乐',
+        price: 3.5,
+        lastUpdated: 1500,
+        metaUpdatedAt: 1500,
+        stockUpdatedAt: 1000,
+        stock: 10,
+      );
+
+      final merged = Product.mergeFieldVersions(kioskRow, managerPush);
+      expect(merged.price, 3.5);
+      expect(merged.stock, 9);
+      expect(merged.metaUpdatedAt, 1500);
+      expect(merged.stockUpdatedAt, 2000);
+      expect(merged.lastUpdated, 2000);
     });
   });
 }

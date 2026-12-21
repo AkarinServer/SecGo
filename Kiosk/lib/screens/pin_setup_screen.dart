@@ -3,6 +3,9 @@ import 'package:kiosk/l10n/app_localizations.dart';
 import 'package:kiosk/screens/main_screen.dart';
 import 'package:kiosk/services/server/kiosk_server.dart';
 import 'package:kiosk/services/settings_service.dart';
+import 'package:kiosk/theme/kiosk_theme.dart';
+import 'package:kiosk/widgets/kiosk_widgets.dart';
+import 'package:kiosk/widgets/screen_saver.dart';
 import 'package:material_ui/material_ui.dart';
 
 class PinSetupScreen extends StatefulWidget {
@@ -28,6 +31,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
   @override
   void initState() {
     super.initState();
+    ScreenSaverController.pause();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _keyboardFocusNode.requestFocus();
     });
@@ -35,6 +39,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
 
   @override
   void dispose() {
+    ScreenSaverController.resume();
     _keyboardFocusNode.dispose();
     super.dispose();
   }
@@ -84,7 +89,10 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
   void _handleHardwareKey(KeyEvent event) {
     if (event is! KeyDownEvent) return;
     final char = event.character;
-    if (char != null && char.length == 1 && char.codeUnitAt(0) >= 48 && char.codeUnitAt(0) <= 57) {
+    if (char != null &&
+        char.length == 1 &&
+        char.codeUnitAt(0) >= 48 &&
+        char.codeUnitAt(0) <= 57) {
       _onKeyTap(char);
       return;
     }
@@ -162,116 +170,93 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final k = KioskColors.of(context);
 
     return KeyboardListener(
       focusNode: _keyboardFocusNode,
       onKeyEvent: _handleHardwareKey,
       child: Scaffold(
-        body: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: isDark
-                  ? [const Color(0xFF0F172A), const Color(0xFF111827)]
-                  : [const Color(0xFFF0F5FF), const Color(0xFFF8FAFC)],
-            ),
-          ),
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isLandscapeWide =
-                    constraints.maxWidth >= 700 && constraints.maxHeight >= 380;
+        backgroundColor: k.panel,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isLandscapeWide =
+                  constraints.maxWidth >= 700 && constraints.maxHeight >= 380;
 
-                if (isLandscapeWide) {
-                  final cardWidth = constraints.maxWidth.clamp(0.0, 920.0) - 48;
-                  final cardHeight = (constraints.maxHeight - 40).clamp(360.0, 520.0);
-                  return Center(
-                    child: Container(
-                      width: cardWidth,
-                      height: cardHeight,
-                      decoration: BoxDecoration(
-                        color: colors.surface,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: colors.outlineVariant.withValues(alpha: 0.6),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                            blurRadius: 28,
-                            offset: const Offset(0, 12),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 11,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(32, 24, 24, 24),
-                              child: _buildLeftInfoPane(context, l10n),
-                            ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            color: colors.outlineVariant.withValues(alpha: 0.6),
-                          ),
-                          Expanded(
-                            flex: 10,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: colors.surfaceContainerLow,
-                                borderRadius: const BorderRadius.horizontal(
-                                  right: Radius.circular(24),
-                                ),
-                              ),
-                              padding: const EdgeInsets.all(24),
-                              child: _buildKeypad(context, l10n),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
+              if (isLandscapeWide) {
+                final cardWidth =
+                    (constraints.maxWidth - 48).clamp(320.0, 900.0);
+                final cardHeight =
+                    (constraints.maxHeight - 40).clamp(360.0, 510.0);
 
-                // Portrait / compact fallback with smooth scrolling (zero overflow)
                 return Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 460),
-                      child: Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: colors.surface,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: colors.outlineVariant.withValues(alpha: 0.6),
+                  child: Container(
+                    width: cardWidth,
+                    height: cardHeight,
+                    decoration: BoxDecoration(
+                      color: k.bg,
+                      borderRadius: BorderRadius.circular(KioskTheme.rLg),
+                      border: Border.all(color: k.ruleHard, width: 2),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 11,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(30, 24, 24, 24),
+                            child: _buildLeftInfoPane(k, l10n),
                           ),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildLeftInfoPane(context, l10n, compact: true),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              height: 260,
-                              child: _buildKeypad(context, l10n),
+                        Expanded(
+                          flex: 10,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: k.panel,
+                              border: Border(
+                                left: BorderSide(color: k.ruleHard),
+                              ),
                             ),
-                          ],
+                            padding: const EdgeInsets.all(22),
+                            child: _buildKeypad(k, l10n),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 );
-              },
-            ),
+              }
+
+              // Portrait / compact fallback
+              return Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: k.bg,
+                        borderRadius: BorderRadius.circular(KioskTheme.rLg),
+                        border: Border.all(color: k.ruleHard, width: 2),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildLeftInfoPane(k, l10n, compact: true),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: 260,
+                            child: _buildKeypad(k, l10n),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -279,20 +264,20 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
   }
 
   Widget _buildLeftInfoPane(
-    BuildContext context,
+    KioskColors k,
     AppLocalizations l10n, {
     bool compact = false,
   }) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final canFinish = _pin.length >= _minPinLength && _confirmPin.length >= _minPinLength;
+    final canFinish =
+        _pin.length >= _minPinLength && _confirmPin.length >= _minPinLength;
     final nextButtonLabel = (!_editingConfirm && _confirmPin.isEmpty)
         ? '下一步：${l10n.confirmPin}'
         : l10n.saveAndContinue;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisAlignment: compact ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
+      mainAxisAlignment:
+          compact ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -300,19 +285,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.admin_panel_settings_rounded,
-                    color: colors.onPrimaryContainer,
-                    size: 26,
-                  ),
-                ),
+                const KioskBrandLogo(size: 40),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -320,17 +293,22 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                     children: [
                       Text(
                         l10n.setAdminPin,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: k.ink,
+                          height: 1.1,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
-                        '4–6 位数字 · 首次使用初始化',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                        'INITIAL SETUP · 4–6 位数字',
+                        style: KioskTheme.mono(
+                          fontSize: 11,
+                          color: k.ink3,
+                          letterSpacing: 1.4,
                         ),
                       ),
                     ],
@@ -341,9 +319,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             const SizedBox(height: 10),
             Text(
               l10n.pinDescription,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 13.5, color: k.ink2),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -355,7 +331,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _PinSlotCard(
-              stepNumber: '1',
+              stepNumber: '01',
               label: l10n.enterPin,
               length: _pin.length,
               maxLength: _maxPinLength,
@@ -366,14 +342,15 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                 _errorMessage = null;
               }),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             _PinSlotCard(
-              stepNumber: '2',
+              stepNumber: '02',
               label: l10n.confirmPin,
               length: _confirmPin.length,
               maxLength: _maxPinLength,
               selected: _editingConfirm,
-              completed: _confirmPin.length >= _minPinLength && _confirmPin == _pin,
+              completed:
+                  _confirmPin.length >= _minPinLength && _confirmPin == _pin,
               onTap: () => setState(() {
                 _editingConfirm = true;
                 _errorMessage = null;
@@ -381,78 +358,70 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             ),
             const SizedBox(height: 10),
             SizedBox(
-              height: 26,
+              height: 22,
               child: _errorMessage != null
-                  ? Row(
-                      children: [
-                        Icon(Icons.error_outline, size: 18, color: colors.error),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            _errorMessage!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.error,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                  ? Text(
+                      _errorMessage!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: k.err,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     )
-                  : Row(
-                      children: [
-                        Icon(
-                          Icons.info_outline,
-                          size: 16,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            !_editingConfirm
-                                ? '使用右侧数字键盘输入 4–6 位 PIN 码'
-                                : '请再次输入相同的 PIN 码以确认',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                  : Text(
+                      !_editingConfirm
+                          ? '使用右侧数字键盘输入 4–6 位 PIN 码'
+                          : '请再次输入相同的 PIN 码以确认',
+                      style: TextStyle(fontSize: 12.5, color: k.ink3),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
             ),
           ],
         ),
         if (compact) const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _isSaving ? null : _onPrimaryAction,
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(54),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-          icon: _isSaving
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+        KioskBrandCta(
+          onTap: _isSaving ? null : _onPrimaryAction,
+          height: 54,
+          borderRadius: KioskTheme.rMd,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (_isSaving)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
-              : Icon(canFinish ? Icons.check_circle_outline : Icons.arrow_forward_rounded),
-          label: Text(
-            nextButtonLabel,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              else
+                Icon(
+                  canFinish
+                      ? Icons.check_rounded
+                      : Icons.arrow_forward_rounded,
+                  size: 20,
+                ),
+              const SizedBox(width: 8),
+              Text(
+                nextButtonLabel,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _buildKeypad(BuildContext context, AppLocalizations l10n) {
-    final colors = Theme.of(context).colorScheme;
-    final rows = [
+  Widget _buildKeypad(KioskColors k, AppLocalizations l10n) {
+    const rows = [
       ['1', '2', '3'],
       ['4', '5', '6'],
       ['7', '8', '9'],
@@ -465,45 +434,79 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             child: Row(
               children: [
                 for (var i = 0; i < row.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 10),
+                  if (i > 0) const SizedBox(width: 8),
                   Expanded(
-                    child: _KeypadButton(
-                      label: row[i],
+                    child: KioskHardwareButton(
                       onTap: () => _onKeyTap(row[i]),
+                      invertOnPress: true,
+                      child: Center(
+                        child: Text(
+                          row[i],
+                          style: KioskTheme.mono(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            color: k.ink,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
         ],
         Expanded(
           child: Row(
             children: [
               Expanded(
-                child: _KeypadButton(
-                  label: l10n.clear,
-                  backgroundColor: colors.secondaryContainer,
-                  foregroundColor: colors.onSecondaryContainer,
-                  fontSize: 18,
+                child: KioskHardwareButton(
                   onTap: _onClear,
+                  backgroundColor: k.subtle,
+                  invertOnPress: true,
+                  child: Center(
+                    child: Text(
+                      l10n.clear,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: k.ink2,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: _KeypadButton(
-                  label: '0',
+                child: KioskHardwareButton(
                   onTap: () => _onKeyTap('0'),
+                  invertOnPress: true,
+                  child: Center(
+                    child: Text(
+                      '0',
+                      style: KioskTheme.mono(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w700,
+                        color: k.ink,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: _KeypadButton(
-                  backgroundColor: colors.surfaceContainerHighest,
-                  foregroundColor: colors.onSurface,
+                child: KioskHardwareButton(
                   onTap: _onBackspace,
-                  child: Icon(Icons.backspace_outlined, size: 26, color: colors.onSurface),
+                  backgroundColor: k.subtle,
+                  invertOnPress: true,
+                  child: Center(
+                    child: Icon(
+                      Icons.backspace_outlined,
+                      size: 24,
+                      color: k.ink,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -535,169 +538,99 @@ class _PinSlotCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final k = KioskColors.of(context);
     final borderColor = selected
-        ? colors.primary
+        ? k.brand
         : completed
-            ? Colors.green.shade600
-            : colors.outlineVariant;
+            ? k.ok
+            : k.lineStrong;
 
-    return Material(
-      color: selected
-          ? colors.primaryContainer.withValues(alpha: 0.25)
-          : colors.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: borderColor,
-              width: selected ? 2 : 1,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 20,
-                    height: 20,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? colors.primary
-                          : completed
-                              ? Colors.green.shade600
-                              : colors.surfaceContainerHighest,
-                      shape: BoxShape.circle,
-                    ),
-                    child: completed && !selected
-                        ? const Icon(Icons.check, size: 13, color: Colors.white)
-                        : Text(
-                            stepNumber,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: selected
-                                  ? colors.onPrimary
-                                  : colors.onSurfaceVariant,
-                            ),
-                          ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: selected ? colors.primary : colors.onSurfaceVariant,
-                        fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '$length/$maxLength',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  for (var i = 0; i < maxLength; i++) ...[
-                    if (i > 0) const SizedBox(width: 8),
-                    Expanded(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 140),
-                        height: 36,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: colors.surface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: i < length
-                                ? colors.primary
-                                : (selected && i == length)
-                                    ? colors.primary.withValues(alpha: 0.7)
-                                    : colors.outlineVariant,
-                            width: (selected && i == length) ? 1.8 : 1,
-                          ),
-                        ),
-                        child: i < length
-                            ? Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: colors.primary,
-                                  shape: BoxShape.circle,
-                                ),
-                              )
-                            : null,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected ? k.brandTint : k.panel,
+          borderRadius: BorderRadius.circular(KioskTheme.rMd),
+          border: Border.all(
+            color: borderColor,
+            width: selected ? 1.8 : 1.0,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _KeypadButton extends StatelessWidget {
-  final String? label;
-  final Widget? child;
-  final VoidCallback onTap;
-  final Color? backgroundColor;
-  final Color? foregroundColor;
-  final double fontSize;
-
-  const _KeypadButton({
-    this.label,
-    this.child,
-    required this.onTap,
-    this.backgroundColor,
-    this.foregroundColor,
-    this.fontSize = 26,
-  }) : assert(label != null || child != null);
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final bg = backgroundColor ?? colors.surface;
-    final fg = foregroundColor ?? colors.onSurface;
-
-    return Material(
-      color: bg,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Center(
-          child: child ??
-              Text(
-                label!,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.bold,
-                  color: fg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  stepNumber,
+                  style: KioskTheme.mono(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: selected
+                        ? k.brand
+                        : completed
+                            ? k.ok
+                            : k.ink3,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? k.brand : k.ink2,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$length/$maxLength',
+                  style: KioskTheme.mono(fontSize: 11, color: k.ink3),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (var i = 0; i < maxLength; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: Container(
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: k.card,
+                        borderRadius: BorderRadius.circular(KioskTheme.rSm),
+                        border: Border.all(
+                          color: i < length
+                              ? k.brand
+                              : (selected && i == length)
+                                  ? k.brand
+                                  : k.lineStrong,
+                          width: (selected && i == length) ? 1.8 : 1,
+                        ),
+                      ),
+                      child: i < length
+                          ? Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: k.brand,
+                                borderRadius: BorderRadius.circular(1.5),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
       ),
     );

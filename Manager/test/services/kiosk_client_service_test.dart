@@ -96,5 +96,78 @@ void main() {
       // Cleanup
       tempDir.deleteSync(recursive: true);
     });
+
+    test('fetchDiagnostics parses terminal snapshot on 200', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.toString(), 'http://$ip:$port/diagnostics');
+        expect(request.headers['Authorization'], 'Bearer $pin');
+        return http.Response(
+          jsonEncode({
+            'api_version': '1.2',
+            'inventory': {'sku_count': 370, 'no_barcode_count': 12},
+            'today': {'paid_order_count': 28, 'revenue': 215.5},
+          }),
+          200,
+        );
+      });
+
+      final service = KioskClientService(client: mockClient);
+      final diag = await service.fetchDiagnostics(ip, port, pin);
+      expect(diag, isNotNull);
+      expect(diag!['api_version'], '1.2');
+      expect((diag['inventory'] as Map)['sku_count'], 370);
+    });
+
+    test('updateAdminPin sends current Bearer PIN and newPin payload', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.toString(), 'http://$ip:$port/admin/pin');
+        expect(request.headers['Authorization'], 'Bearer $pin');
+        expect(jsonDecode(request.body)['newPin'], '654321');
+        return http.Response(jsonEncode({'message': 'Admin PIN updated'}), 200);
+      });
+
+      final service = KioskClientService(client: mockClient);
+      final res = await service.updateAdminPin(ip, port, pin, '654321');
+      expect(res.success, isTrue);
+    });
+
+    test('sendAdminCommand sends structured command and parses data', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.toString(), 'http://$ip:$port/admin/command');
+        final body = jsonDecode(request.body) as Map;
+        expect(body['command'], 'pause_watchdog');
+        expect((body['params'] as Map)['minutes'], 15);
+        return http.Response(
+          jsonEncode({'command': 'pause_watchdog', 'ok': true, 'minutes': 15}),
+          200,
+        );
+      });
+
+      final service = KioskClientService(client: mockClient);
+      final res = await service.sendAdminCommand(
+        ip,
+        port,
+        pin,
+        'pause_watchdog',
+        params: {'minutes': 15},
+      );
+      expect(res.success, isTrue);
+      expect(res.data['minutes'], 15);
+    });
+
+    test('deletePaymentQr sends DELETE to provider endpoint', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(request.url.toString(), 'http://$ip:$port/payment_qr/wechat');
+        return http.Response(jsonEncode({'message': 'Payment QR removed'}), 200);
+      });
+
+      final service = KioskClientService(client: mockClient);
+      final res = await service.deletePaymentQr(ip, port, pin, 'wechat');
+      expect(res.success, isTrue);
+    });
   });
 }

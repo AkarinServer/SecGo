@@ -19,8 +19,10 @@ class SecgoNotificationListenerService : NotificationListenerService() {
     if (sbn.packageName == ALIPAY_PACKAGE || sbn.packageName == WECHAT_PACKAGE) {
       sendBroadcast(
         Intent(ACTION_NOTIFICATION_POSTED).apply {
+          setPackage(packageName)
           putExtra(KEY_POSTED_JSON, buildNotificationJson(sbn).toString())
         },
+        PERMISSION_INTERNAL_BROADCAST,
       )
     }
     updateState()
@@ -58,6 +60,7 @@ class SecgoNotificationListenerService : NotificationListenerService() {
 
     sendBroadcast(
       Intent(ACTION_NOTIFICATION_STATE).apply {
+        setPackage(packageName)
         putExtra(KEY_HAS_ALIPAY, hasAlipay)
         putExtra(KEY_LAST_ALIPAY_JSON, latestAlipayJson)
         putExtra(KEY_LAST_ALIPAY_PAYMENT_JSON, latestAlipayPaymentJson)
@@ -68,6 +71,7 @@ class SecgoNotificationListenerService : NotificationListenerService() {
         putExtra(KEY_ACTIVE_WECHAT_SNAPSHOT_JSON, activeWechatSnapshot)
         putExtra(KEY_UPDATED_AT_MS, System.currentTimeMillis())
       },
+      PERMISSION_INTERNAL_BROADCAST,
     )
   }
 
@@ -156,6 +160,7 @@ class SecgoNotificationListenerService : NotificationListenerService() {
   }
 
   companion object {
+    const val PERMISSION_INTERNAL_BROADCAST = "com.secgo.permission.OTA_CONTROL"
     const val ACTION_NOTIFICATION_STATE = "com.secgo.kiosk.NOTIFICATION_STATE"
     const val ACTION_NOTIFICATION_POSTED = "com.secgo.kiosk.NOTIFICATION_POSTED"
     const val PREFS_NAME = "secgo_notification_listener"

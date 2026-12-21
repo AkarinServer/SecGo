@@ -45,4 +45,36 @@ void main() {
     expect(fromCache.status, OrderStatus.paidManual);
     expect(fromCache.items.single.costPrice, 2.0);
   });
+
+  test('Product.mergeFieldVersions merges concurrent price edit and Kiosk stock sale', () {
+    final managerLocal = Product(
+      barcode: '6901',
+      name: '可乐新版',
+      price: 3.5,
+      lastUpdated: 2000,
+      metaUpdatedAt: 2000,
+      stockUpdatedAt: 1000,
+      pinyin: 'ke le xin ban',
+      initials: 'klxb',
+      stock: 10,
+    );
+    final kioskRemote = Product(
+      barcode: '6901',
+      name: '可乐',
+      price: 3.0,
+      lastUpdated: 2500,
+      metaUpdatedAt: 1000,
+      stockUpdatedAt: 2500,
+      stock: 8,
+    );
+
+    final merged = Product.mergeFieldVersions(managerLocal, kioskRemote);
+    expect(merged.name, '可乐新版');
+    expect(merged.price, 3.5);
+    expect(merged.stock, 8);
+    expect(merged.pinyin, 'ke le xin ban');
+    expect(merged.metaUpdatedAt, 2000);
+    expect(merged.stockUpdatedAt, 2500);
+    expect(merged.lastUpdated, 2500);
+  });
 }

@@ -141,7 +141,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get restoreOverwriteWarning =>
-      'This will overwrite the products on the Kiosk with this backup. Orders will be preserved. Continue?';
+      'This will overwrite products, store config, and payment QRs on the target Kiosk. Local orders and admin PIN will be preserved. Continue?';
 
   @override
   String get restore => 'Restore';

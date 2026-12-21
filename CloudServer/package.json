@@ -1,0 +1,30 @@
+{
+  "name": "secgo-cloud-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "deploy": "npm run prepare:web && cf deploy"
+  },
+  "dependencies": {
+    "akarin-cloudflare-kit": "git+ssh://git@github.com/AkarinServer/Akarin-Cloudflare-Kit.git#v0.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
+    "@cloudflare/workers-types": "latest",
+    "@types/node": "latest",
+    "cf": "latest",
+    "jose": "latest",
+    "miniflare": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

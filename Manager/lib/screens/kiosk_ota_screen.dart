@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:manager/models/kiosk.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
@@ -113,6 +114,8 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
     var autoApp = cfg['autoAppUpdateEnabled'] as bool? ?? true;
     var autoSysDown = cfg['autoSystemDownloadEnabled'] as bool? ?? true;
     var watchdog = cfg['watchdogEnabled'] as bool? ?? true;
+    var nightlyBackup = cfg['nightlyBackupEnabled'] as bool? ?? true;
+    var nightlyReboot = cfg['nightlyRebootEnabled'] as bool? ?? false;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -151,6 +154,20 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
                   value: watchdog,
                   onChanged: (v) => setDialogState(() => watchdog = v),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('凌晨 04:00 自动冷备数据库'),
+                  subtitle: const Text('终端本地滚动保留最近 7 份完整快照'),
+                  value: nightlyBackup,
+                  onChanged: (v) => setDialogState(() => nightlyBackup = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('凌晨 04:00 空闲自动重启'),
+                  subtitle: const Text('仅在无购物车且无待支付时执行，防长时间内存老化'),
+                  value: nightlyReboot,
+                  onChanged: (v) => setDialogState(() => nightlyReboot = v),
+                ),
               ],
             ),
           ),
@@ -180,6 +197,8 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
         'autoAppUpdateEnabled': autoApp,
         'autoSystemDownloadEnabled': autoSysDown,
         'watchdogEnabled': watchdog,
+        'nightlyBackupEnabled': nightlyBackup,
+        'nightlyRebootEnabled': nightlyReboot,
       },
     );
     if (!mounted) return;
@@ -190,6 +209,16 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
       ),
     );
     await _refreshAll();
+  }
+
+  Future<void> _pickAndPushPackage() async {
+    const typeGroup = XTypeGroup(
+      label: 'SecGo 升级包 (APK / 系统 ZIP)',
+      extensions: ['apk', 'zip'],
+    );
+    final picked = await openFile(acceptedTypeGroups: [typeGroup]);
+    if (picked == null || !mounted) return;
+    await _pushPackage(File(picked.path));
   }
 
   Future<void> _pushPackage(File file) async {
@@ -392,6 +421,11 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
                             Text(
                               'Supervisor 版本：${sup['supervisorVersionName'] ?? '-'} (${sup['supervisorVersionCode'] ?? '-'})',
                             ),
+                            Text(
+                              '系统特权：DeviceOwner=${sup['isDeviceOwner'] == true ? "是" : "否"} · 静默安装=${sup['hasSilentInstallPrivilege'] == true ? "是" : "否"} · 系统设置自动授权=${sup['hasSecureSettingsPrivilege'] == true ? "是" : "否"}',
+                            ),
+                            if ((sup['lastNightlyBackupDay'] as num? ?? 0) > 0)
+                              Text('最近凌晨自动冷备日期：${sup['lastNightlyBackupDay']}'),
                             Text('应用 OTA 状态：${sup['appOtaState'] ?? 'idle'}'),
                             if ((sup['appOtaDetail'] ?? '').toString().isNotEmpty)
                               Text('详情：${sup['appOtaDetail']}'),
@@ -492,12 +526,21 @@ class _KioskOtaScreenState extends State<KioskOtaScreen> {
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              '将 .apk 或系统 .zip 放入本机应用目录 ota_packages/ 后点击推送，终端 Supervisor 将自动完成 SHA-256 与签名校验。',
+                              '可直接选择本机任意 .apk 或系统 .zip 升级包推送，或放入应用目录 ota_packages/ 后快速复用。终端 Supervisor 将自动完成 SHA-256 与签名校验。',
                               style: TextStyle(color: Colors.grey, fontSize: 12),
                             ),
                             const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: _isBusy ? null : _pickAndPushPackage,
+                              icon: const Icon(Icons.folder_open),
+                              label: const Text('选择本地 APK / ZIP 文件并推送'),
+                            ),
+                            const SizedBox(height: 12),
                             if (_localPackages.isEmpty)
-                              const Text('ota_packages 目录暂无安装包')
+                              const Text(
+                                'ota_packages 缓存目录暂无历史安装包',
+                                style: TextStyle(color: Colors.grey, fontSize: 12),
+                              )
                             else
                               ..._localPackages.map(
                                 (file) => ListTile(

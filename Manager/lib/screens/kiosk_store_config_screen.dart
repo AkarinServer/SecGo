@@ -1,5 +1,7 @@
+import 'package:manager/db/database_helper.dart';
 import 'package:manager/models/kiosk.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
+import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 class KioskStoreConfigScreen extends StatefulWidget {
@@ -21,6 +23,8 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
   final _idleMinutesCtrl = TextEditingController(text: '3');
 
   String _scanMode = 'usb_hid';
+  String _themeMode = 'light';
+  bool _standbyDimEnabled = true;
   bool _voiceEnabled = true;
   bool _bagEnabled = true;
   bool _backgroundServerEnabled = true;
@@ -69,8 +73,13 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
     _welcomeCtrl.text = (cfg['welcomeMessage'] ?? '').toString();
     final bagPrice = (cfg['bagPrice'] as num?)?.toDouble() ?? 0.50;
     _bagPriceCtrl.text = bagPrice.toStringAsFixed(2);
-    _idleMinutesCtrl.text = ((cfg['idleTimeoutMinutes'] as num?)?.toInt() ?? 3).toString();
+    _idleMinutesCtrl.text =
+        ((cfg['idleTimeoutMinutes'] as num?)?.toInt() ?? 3).toString();
     _scanMode = (cfg['scanMode'] ?? 'usb_hid').toString();
+    final rawTheme = (cfg['themeMode'] ?? 'light').toString().toLowerCase();
+    _themeMode =
+        (rawTheme == 'dark' || rawTheme == 'system') ? rawTheme : 'light';
+    _standbyDimEnabled = cfg['standbyDimEnabled'] as bool? ?? true;
     _voiceEnabled = cfg['voiceEnabled'] as bool? ?? true;
     _bagEnabled = cfg['bagEnabled'] as bool? ?? true;
     _backgroundServerEnabled = cfg['backgroundServerEnabled'] as bool? ?? true;
@@ -80,32 +89,78 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
 
   Future<void> _saveConfig() async {
     if (_isSaving) return;
+
+    final bagPrice = double.tryParse(_bagPriceCtrl.text.trim());
+    if (bagPrice == null || !bagPrice.isFinite || bagPrice < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('购物袋价格无效，请输入大于等于 0 的数字')),
+      );
+      return;
+    }
+    final idleMinutes = int.tryParse(_idleMinutesCtrl.text.trim());
+    if (idleMinutes == null || idleMinutes < 1 || idleMinutes > 60) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('闲置待机时长必须在 1 到 60 分钟之间')),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
-    final res = await _client.updateStoreConfig(
-      widget.kiosk.ip,
-      widget.kiosk.port,
-      widget.kiosk.pin,
-      {
-        'storeName': _storeNameCtrl.text.trim(),
-        'kioskId': _kioskIdCtrl.text.trim(),
-        'welcomeMessage': _welcomeCtrl.text.trim(),
-        'scanMode': _scanMode,
-        'voiceEnabled': _voiceEnabled,
-        'bagEnabled': _bagEnabled,
-        'bagPrice': double.tryParse(_bagPriceCtrl.text.trim()) ?? 0.50,
-        'idleTimeoutMinutes': int.tryParse(_idleMinutesCtrl.text.trim()) ?? 3,
-        'backgroundServerEnabled': _backgroundServerEnabled,
-      },
-    );
-    if (!mounted) return;
-    setState(() => _isSaving = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(res.success ? '门店配置已下发至收银机并生效' : '下发失败：${res.message ?? ""}'),
-      ),
-    );
-    if (res.success) {
-      Navigator.pop(context, true);
+    try {
+      final res = await _client.updateStoreConfig(
+        widget.kiosk.ip,
+        widget.kiosk.port,
+        widget.kiosk.pin,
+        {
+          'storeName': _storeNameCtrl.text.trim(),
+          'kioskId': _kioskIdCtrl.text.trim(),
+          'welcomeMessage': _welcomeCtrl.text.trim(),
+          'scanMode': _scanMode,
+          'themeMode': _themeMode,
+          'standbyDimEnabled': _standbyDimEnabled,
+          'voiceEnabled': _voiceEnabled,
+          'bagEnabled': _bagEnabled,
+          'bagPrice': double.parse(bagPrice.toStringAsFixed(2)),
+          'idleTimeoutMinutes': idleMinutes,
+          'backgroundServerEnabled': _backgroundServerEnabled,
+        },
+      );
+      final newStoreName = _storeNameCtrl.text.trim();
+      if (res.success && newStoreName.isNotEmpty && newStoreName != widget.kiosk.name) {
+        await DatabaseHelper.instance.updateKiosk(
+          Kiosk(
+            id: widget.kiosk.id,
+            ip: widget.kiosk.ip,
+            port: widget.kiosk.port,
+            pin: widget.kiosk.pin,
+            name: newStoreName,
+            lastSynced: widget.kiosk.lastSynced,
+            deviceId: widget.kiosk.deviceId,
+          ),
+        );
+        await KioskConnectionService().refresh();
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.success ? '门店与显示配置已下发至收银机并生效' : '下发失败：${res.message ?? ""}',
+          ),
+        ),
+      );
+      if (res.success) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('下发配置失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 
@@ -113,7 +168,7 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('门店与收银配置 (${widget.kiosk.name ?? widget.kiosk.ip})'),
+        title: Text('门店与显示配置 (${widget.kiosk.name ?? widget.kiosk.ip})'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -130,12 +185,18 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                     children: [
                       Text(_error!),
                       const SizedBox(height: 12),
-                      ElevatedButton(onPressed: _loadConfig, child: const Text('重试')),
+                      ElevatedButton(
+                        onPressed: _loadConfig,
+                        child: const Text('重试'),
+                      ),
                     ],
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
                   children: [
                     TextField(
                       controller: _storeNameCtrl,
@@ -148,7 +209,7 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                     TextField(
                       controller: _kioskIdCtrl,
                       decoration: const InputDecoration(
-                        labelText: '收银机编号（如 0001）',
+                        labelText: '收银机编号（如 01 / A8DC）',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -156,21 +217,49 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                     TextField(
                       controller: _welcomeCtrl,
                       decoration: const InputDecoration(
-                        labelText: '屏保欢迎语',
+                        labelText: '待机屏保引导语',
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    const Text('扫码方式', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 18),
+                    const Text(
+                      '界面显示主题',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'light', label: Text('纯净亮白')),
+                        ButtonSegment(value: 'dark', label: Text('深色模式')),
+                        ButtonSegment(value: 'system', label: Text('跟随系统')),
+                      ],
+                      selected: {_themeMode},
+                      onSelectionChanged: (v) =>
+                          setState(() => _themeMode = v.first),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('待机屏保自动降亮度'),
+                      subtitle: const Text('进入待机屏保后调低 LCD 背光节能护屏，轻触或扫码恢复'),
+                      value: _standbyDimEnabled,
+                      onChanged: (v) => setState(() => _standbyDimEnabled = v),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '扫码输入方式',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
                     const SizedBox(height: 8),
                     SegmentedButton<String>(
                       segments: const [
                         ButtonSegment(value: 'usb_hid', label: Text('USB扫码枪')),
-                        ButtonSegment(value: 'camera', label: Text('前置摄像头')),
+                        ButtonSegment(value: 'camera', label: Text('外接摄像头')),
                         ButtonSegment(value: 'manual_only', label: Text('仅触屏')),
                       ],
                       selected: {_scanMode},
-                      onSelectionChanged: (v) => setState(() => _scanMode = v.first),
+                      onSelectionChanged: (v) =>
+                          setState(() => _scanMode = v.first),
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile(
@@ -190,7 +279,9 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: _bagPriceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
                         decoration: const InputDecoration(
                           labelText: '购物袋单价（元）',
                           border: OutlineInputBorder(),
@@ -202,7 +293,7 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                       controller: _idleMinutesCtrl,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
-                        labelText: '屏保及闲置清购物车时长（分钟）',
+                        labelText: '闲置清购物车与屏保时长（分钟）',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -210,9 +301,10 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('后台常驻同步服务'),
-                      subtitle: const Text('允许手机随时连上查账与改价'),
+                      subtitle: const Text('允许 Manager App 及后续 Web 端随时远程管理'),
                       value: _backgroundServerEnabled,
-                      onChanged: (v) => setState(() => _backgroundServerEnabled = v),
+                      onChanged: (v) =>
+                          setState(() => _backgroundServerEnabled = v),
                     ),
                     const SizedBox(height: 20),
                     FilledButton.icon(
@@ -228,6 +320,8 @@ class _KioskStoreConfigScreenState extends State<KioskStoreConfigScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
     );
   }
 }

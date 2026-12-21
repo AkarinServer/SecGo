@@ -8,6 +8,7 @@ android_app_import {
     },
     required: [
         "privapp-permissions-com.secgo.supervisor.xml",
+        "secgo-whitelist.xml",
     ],
 }
 
@@ -15,4 +16,10 @@ prebuilt_etc {
     name: "privapp-permissions-com.secgo.supervisor.xml",
     src: "privapp-permissions-com.secgo.supervisor.xml",
     sub_dir: "permissions",
+}
+
+prebuilt_etc {
+    name: "secgo-whitelist.xml",
+    src: "secgo-whitelist.xml",
+    sub_dir: "sysconfig",
 }

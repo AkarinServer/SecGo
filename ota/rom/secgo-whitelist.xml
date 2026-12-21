@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Installed to /system/etc/sysconfig/secgo-whitelist.xml
+  Exempts SecGo apps + WeChat + Alipay from Android 10 Doze / App Standby so
+  payment confirmation notifications arrive instantly without background throttling.
+-->
+<config>
+    <allow-in-power-save package="com.secgo.kiosk" />
+    <allow-in-data-usage-save package="com.secgo.kiosk" />
+
+    <allow-in-power-save package="com.secgo.supervisor" />
+    <allow-in-data-usage-save package="com.secgo.supervisor" />
+
+    <allow-in-power-save package="com.tencent.mm" />
+    <allow-in-data-usage-save package="com.tencent.mm" />
+
+    <allow-in-power-save package="com.eg.android.AlipayGphone" />
+    <allow-in-data-usage-save package="com.eg.android.AlipayGphone" />
+</config>

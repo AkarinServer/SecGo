@@ -1,0 +1,29 @@
+# SecGo HST-D1 (RK3399 Android 10) boot-time system fusion & optimization init script
+# Installed to /system/etc/init/init.secgo.rc via secgo_ota.mk
+
+on post-fs-data
+    # Ensure system OTA staging directory exists with cache group access for Recovery uncrypt
+    mkdir /data/ota_package 0770 system cache
+    restorecon /data/ota_package
+
+on property:sys.boot_completed=1
+    # Core HST-D1 kiosk runtime defaults
+    setprop persist.sys.timezone Asia/Shanghai
+    setprop persist.audio.force.headset false
+
+    # 8 GB eMMC longevity: cap logd ring buffer and avoid excessive crash dump growth
+    setprop persist.logd.size 256K
+    setprop tombstoned.max_tombstone_count 10
+
+    # 4 GB RAM + ZRAM memory balance for Kiosk + Supervisor + WeChat + Alipay
+    write /proc/sys/vm/swappiness 60
+    write /proc/sys/vm/vfs_cache_pressure 100
+    write /proc/sys/vm/dirty_writeback_centisecs 500
+    write /proc/sys/vm/dirty_expire_centisecs 3000
+
+    # RK3399 24x7 kiosk thermal-balanced interactive governor tuning (A53 little + A72 big)
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor interactive
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor interactive
+    write /sys/devices/system/cpu/cpufreq/policy0/interactive/target_loads "75 816000:85 1200000:90"
+    write /sys/devices/system/cpu/cpufreq/policy4/interactive/target_loads "80 1008000:88 1416000:92"
+    write /sys/devices/system/cpu/cpufreq/policy4/interactive/min_sample_time 30000

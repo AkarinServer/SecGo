@@ -46,5 +46,60 @@ void main() {
       );
       expect(fen, 1234);
     });
+
+    test('rejects failed, refund, truncated 3-decimal, reminder, and chat text', () {
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('收款提醒'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('收款12.34元未成功'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('微信支付收款12.34元未成功'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('收款12.345元'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('微信支付收款12.345元'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseWeChatSuccessAmountFen('张三：收款12.34'),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseAlipaySuccessAmountFen(
+          '支付宝成功收款12.345元',
+        ),
+        isNull,
+      );
+      expect(
+        PaymentNotificationWatchService.parseAlipaySuccessAmountFen(
+          '退款通知：支付宝成功收款12.34元已退回',
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('NotificationFingerprint', () {
+    test('distinguishes same-key updates by postTime', () {
+      final fp1 = PaymentNotificationWatchService.buildNotificationFingerprint(
+        PaymentNotificationWatchService.wechatPackage,
+        'slot_1',
+        1000,
+      );
+      final fp2 = PaymentNotificationWatchService.buildNotificationFingerprint(
+        PaymentNotificationWatchService.wechatPackage,
+        'slot_1',
+        2000,
+      );
+      expect(fp1, isNot(equals(fp2)));
+    });
   });
 }

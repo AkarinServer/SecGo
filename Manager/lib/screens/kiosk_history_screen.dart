@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:manager/db/database_helper.dart';
@@ -211,31 +212,77 @@ class _KioskHistoryScreenState extends State<KioskHistoryScreen> {
     }
   }
 
+  String _escapeCsvCell(String value) {
+    var safe = value;
+    if (safe.isNotEmpty) {
+      final first = safe[0];
+      if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+        safe = "'$safe";
+      }
+    }
+    if (safe.contains(',') ||
+        safe.contains('"') ||
+        safe.contains('\n') ||
+        safe.contains('\r')) {
+      return '"${safe.replaceAll('"', '""')}"';
+    }
+    return safe;
+  }
+
   Future<void> _exportCsv(List<Order> orders) async {
-    final buf = StringBuffer();
+    final buf = StringBuffer('\uFEFF');
     buf.writeln('order_id,time,status,total_amount,items');
     for (final o in orders) {
       final dt = DateFormat('yyyy-MM-dd HH:mm:ss')
           .format(DateTime.fromMillisecondsSinceEpoch(o.timestamp));
       final itemsText =
           o.items.map((i) => '${i.name}x${i.quantity}(${i.price.toStringAsFixed(2)})').join('; ');
-      final escapedItems = '"${itemsText.replaceAll('"', '""')}"';
-      buf.writeln('${o.id},$dt,${o.status},${o.totalAmount.toStringAsFixed(2)},$escapedItems');
+      buf.writeln(
+        [
+          _escapeCsvCell(o.id),
+          _escapeCsvCell(dt),
+          _escapeCsvCell(o.status),
+          o.totalAmount.toStringAsFixed(2),
+          _escapeCsvCell(itemsText),
+        ].join(','),
+      );
     }
 
     final csv = buf.toString();
+    final ts = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+    final fileName = 'orders_$ts.csv';
     String? savedPath;
+    final isDesktop =
+        Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     try {
-      final dir = await getApplicationSupportDirectory();
-      final exportDir = Directory(p.join(dir.path, 'exports'));
-      if (!await exportDir.exists()) {
-        await exportDir.create(recursive: true);
+      if (isDesktop) {
+        final saveLocation = await getSaveLocation(
+          suggestedName: fileName,
+          acceptedTypeGroups: const [
+            XTypeGroup(label: 'CSV 文件 (.csv)', extensions: ['csv']),
+          ],
+        );
+        if (saveLocation == null) return;
+        final file = File(saveLocation.path);
+        await file.writeAsString(csv);
+        savedPath = file.path;
+      } else {
+        final dir = await getApplicationSupportDirectory();
+        final exportDir = Directory(p.join(dir.path, 'exports'));
+        if (!await exportDir.exists()) {
+          await exportDir.create(recursive: true);
+        }
+        final file = File(p.join(exportDir.path, fileName));
+        await file.writeAsString(csv);
+        savedPath = file.path;
       }
-      final ts = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-      final file = File(p.join(exportDir.path, 'orders_$ts.csv'));
-      await file.writeAsString(csv);
-      savedPath = file.path;
-    } catch (_) {}
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出对账单 CSV 失败：$e')),
+      );
+      return;
+    }
 
     if (!mounted) return;
     await showDialog<void>(

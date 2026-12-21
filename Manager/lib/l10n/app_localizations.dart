@@ -344,7 +344,7 @@ abstract class AppLocalizations {
   /// No description provided for @restoreOverwriteWarning.
   ///
   /// In en, this message translates to:
-  /// **'This will overwrite the products on the Kiosk with this backup. Orders will be preserved. Continue?'**
+  /// **'This will overwrite products, store config, and payment QRs on the target Kiosk. Local orders and admin PIN will be preserved. Continue?'**
   String get restoreOverwriteWarning;
 
   /// No description provided for @restore.

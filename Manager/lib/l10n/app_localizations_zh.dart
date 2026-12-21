@@ -140,7 +140,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confirmRestore => '确认恢复';
 
   @override
-  String get restoreOverwriteWarning => '此操作将使用该备份覆盖终端商品数据，订单将被保留。是否继续？';
+  String get restoreOverwriteWarning =>
+      '此操作将使用该备份覆盖目标终端的商品目录、门店配置与收款码，本地订单历史与管理员 PIN 码将被保留。是否继续？';
 
   @override
   String get restore => '恢复';

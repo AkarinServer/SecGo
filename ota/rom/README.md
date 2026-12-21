@@ -1,5 +1,7 @@
 # SecGo 全自动应用 OTA + 半自动系统 OTA（HST-D1 Android 10）集成指南
 
+HST-D1 下拉快捷设置中的「强制横屏」由 SystemUI 和 WindowManager 共同实现。合入新系统时请保留[横屏补丁和验证步骤](force-landscape/README.md)。
+
 ## 1. 架构总览
 
 - **应用层全自动静默 OTA**：`SecGoSupervisor`（`/system/priv-app/SecGoSupervisor`）定期拉取 `ota-manifest.json`（或接收 Manager 局域网直推），完成 SHA-256 + 固定签名校验后，在 Kiosk 购物车为空且无待支付订单的安全窗口内，通过 `PackageInstaller` 静默更新 `com.secgo.kiosk` 与自身；若新版 Kiosk 60 秒内未报健康心跳或连续崩溃 2 次，自动降级回滚至 `last_known_good_kiosk.apk`。
@@ -45,12 +47,28 @@ keytool -genkeypair -v \
    `device/rockchip/rk3399/rk3399_hst_d1/prebuilt/SecGoSupervisor/SecGoSupervisor.apk`
 2. 复制本目录中的文件到同一目录：
    - `Android.bp`
-   - `privapp-permissions-com.secgo.supervisor.xml`
+   - `privapp-permissions-com.secgo.supervisor.xml`（含 `INSTALL_PACKAGES`、`DELETE_PACKAGES`、`REBOOT`、`RECOVERY`、`ACCESS_CACHE_FILESYSTEM`、`WRITE_SECURE_SETTINGS`）
+   - `secgo-whitelist.xml`（`/system/etc/sysconfig/secgo-whitelist.xml`，将 Kiosk、Supervisor、微信、支付宝加入 Android 10 Doze 省电白名单，杜绝后台收款通知延迟或漏单）
    - `secgo_ota.mk`
+   - `init.secgo.rc`（开机初始化 `/data/ota_package`、8 GB eMMC 写入节流、4 GB RAM/ZRAM 平衡与 RK3399 24×7 温控调度参数）
 3. 在 `device/rockchip/rk3399/rk3399_hst_d1/rk3399_hst_d1.mk` 末尾追加：
    ```makefile
    $(call inherit-product, device/rockchip/rk3399/rk3399_hst_d1/prebuilt/SecGoSupervisor/secgo_ota.mk)
    ```
+   > **ROM 级深度融合能力**：合入后 `SecGoSupervisor` 以 `/system/priv-app/SecGoSupervisor` 运行，开机或重装 `Kiosk` 后自动通过 `WRITE_SECURE_SETTINGS` 恢复 `SecgoNotificationListenerService` 通知监听授权、`stay_on_while_plugged_in=3`、`wifi_sleep_policy=2` 与 `show_ime_with_hard_keyboard=1`，并在每日凌晨空闲时段自动触发滚动 7 天 `kiosk.db` 冷备（以及可选的空闲自动重启）。
+
+---
+
+## 6. HST-D1（RK3399 Android 10）系统级优化清单
+
+1. **微信 / 支付宝 / SecGo Doze 省电白名单**：由 `secgo-whitelist.xml` 在 ROM 层内置；已交付实机可直接运行零清盘脚本：
+   ```bash
+   bash ota/rom/hst-d1-apply-runtime.sh <ADB_SERIAL>
+   ```
+2. **8 GB eMMC 寿命与空间保护**：`init.secgo.rc` 限制 `persist.logd.size=256K` 与 `tombstoned.max_tombstone_count=10`；在 AOSP 产品 makefile 中可按需移除收银机无需使用的系统应用（如 `Calendar`、`Email`、`Gallery2`、`Music`、`QuickSearchBox`、`LiveWallpapersPicker`）释放 `/system` 体积。
+3. **Kiosk 专属启动器（开机直入收银台，无桌面闪屏）**：`Kiosk` 已声明 `CATEGORY_HOME` 与 `CATEGORY_DEFAULT`，且“回到桌面”逻辑会自动排除自身并安全切到 `com.android.launcher3`，可在系统默认主屏幕中直接将 `SecGo Kiosk` 设为默认桌面。
+4. **RK3399 内存与温控**：4 GB RAM + ZRAM（约 1.9 GB）搭配 `vm.swappiness=60` 及 `init.secgo.rc` 中的 A53/A72 `interactive` 温控负载阈值，保证 Kiosk + 微信 + 支付宝 24×7 稳定常驻。
+5. **硬件看门狗与插电自启（Kernel / U-Boot 核对项）**：在内核与 U-Boot 编译时确认开启 `CONFIG_DW_WATCHDOG`（RK3399 硬件看门狗）及 RK808 PMIC 来电自动开机配置，确保门店断电恢复后无人值守自启。
 4. **验证 `/data/ota_package` 与权限**：
    - 确认系统启动脚本（`init.rc`）存在 `/data/ota_package`（通常 AOSP 默认创建，属主 `system:cache`，权限 `0770`）；
    - 如需让非 `system` UID 的 `priv-app` 写入 `/data/ota_package`，在 `device/rockchip/rk3399/rk3399_hst_d1/init.rk3399_hst_d1.rc` 或 SELinux policy 中授予写权限，或由 `SecGoSupervisor` 放回 `filesDir/ota/`（注意 Recovery 需能经 `uncrypt` 读取 `/data/ota_package`）。

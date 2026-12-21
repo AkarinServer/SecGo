@@ -52,6 +52,7 @@ class OrderItem {
 
 class Order {
   final String id;
+  final String? deviceId;
   final List<OrderItem> items;
   final double totalAmount;
   final int timestamp;
@@ -63,6 +64,7 @@ class Order {
 
   Order({
     required this.id,
+    this.deviceId,
     required this.items,
     required this.totalAmount,
     required this.timestamp,
@@ -112,8 +114,12 @@ class Order {
         ? (jsonDecode(rawItems) as List)
         : (rawItems as List? ?? const []);
 
+    final rawDevice = json['device_id'] ?? json['deviceId'] ?? json['kiosk_key'];
+    final parsedDevice = rawDevice?.toString().trim();
+
     return Order(
       id: json['id']?.toString() ?? '',
+      deviceId: (parsedDevice != null && parsedDevice.isNotEmpty) ? parsedDevice : null,
       items: itemsList
           .map((i) => OrderItem.fromJson(Map<String, dynamic>.from(i as Map)))
           .toList(),

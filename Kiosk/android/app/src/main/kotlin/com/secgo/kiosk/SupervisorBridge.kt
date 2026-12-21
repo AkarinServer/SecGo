@@ -28,6 +28,8 @@ object SupervisorBridge {
     const val ACTION_INSTALL_LOCAL_PACKAGE = "com.secgo.supervisor.ACTION_INSTALL_LOCAL_PACKAGE"
     const val ACTION_CONFIRM_SYSTEM_OTA = "com.secgo.supervisor.ACTION_CONFIRM_SYSTEM_OTA"
     const val ACTION_CANCEL_SYSTEM_OTA = "com.secgo.supervisor.ACTION_CANCEL_SYSTEM_OTA"
+    const val ACTION_DB_BACKUP_RESULT = "com.secgo.supervisor.ACTION_DB_BACKUP_RESULT"
+    const val ACTION_REBOOT_DEVICE = "com.secgo.supervisor.ACTION_REBOOT_DEVICE"
 
     // Supervisor -> Kiosk
     const val ACTION_SUPERVISOR_STATUS = "com.secgo.kiosk.ACTION_SUPERVISOR_STATUS"
@@ -40,6 +42,7 @@ object SupervisorBridge {
     const val EXTRA_IMMEDIATE = "immediate"
     const val EXTRA_PAUSE_DURATION_MS = "pause_duration_ms"
     const val EXTRA_REASON = "reason"
+    const val EXTRA_SUCCESS = "success"
 
     private const val PREFS_NAME = "secgo_supervisor_bridge"
     private const val KEY_LAST_STATUS_JSON = "last_status_json"

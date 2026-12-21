@@ -9,8 +9,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.StatFs
 import android.util.Log
 import com.secgo.supervisor.R
+import com.secgo.supervisor.cloud.CloudAgentClient
+import com.secgo.supervisor.cloud.CloudCommand
 import com.secgo.supervisor.config.SupervisorConfig
 import com.secgo.supervisor.install.SilentApkInstaller
 import com.secgo.supervisor.install.SystemOtaManager
@@ -21,20 +24,27 @@ import com.secgo.supervisor.protocol.KioskHeartbeat
 import com.secgo.supervisor.protocol.OtaPolicy
 import com.secgo.supervisor.protocol.OtaProtocol
 import com.secgo.supervisor.security.PackageVerifier
+import com.secgo.supervisor.system.SystemIntegrationHelper
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Calendar
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SupervisorDaemonService : Service() {
+    private lateinit var storageContext: Context
     private lateinit var config: SupervisorConfig
     private lateinit var apkInstaller: SilentApkInstaller
     private lateinit var systemOtaManager: SystemOtaManager
     private lateinit var executor: ScheduledExecutorService
+    private lateinit var otaExecutor: ExecutorService
+    private lateinit var cloudExecutor: ScheduledExecutorService
+    private val cloudClient = CloudAgentClient()
+    private val cloudHeartbeatInFlight = AtomicBoolean(false)
 
     private val checkInProgress = AtomicBoolean(false)
 
@@ -54,7 +64,24 @@ class SupervisorDaemonService : Service() {
     private var lastPeriodicCheckMs: Long = 0L
 
     @Volatile
+    private var nightlyBackupInFlightDay: Int = 0
+
+    @Volatile
+    private var lastNightlyBackupTriggeredAtMs: Long = 0L
+
+    @Volatile
+    private var consecutiveHealthyHeartbeats: Int = 0
+
+    @Volatile
     private var pendingDeferredKioskArtifact: PendingLocalKioskInstall? = null
+
+    @Volatile
+    private var pendingSafeReboot: PendingSafeReboot? = null
+
+    private data class PendingSafeReboot(
+        val commandId: String?,
+        val requestedAtMs: Long,
+    )
 
     private data class PendingLocalKioskInstall(
         val apkFile: File,
@@ -65,12 +92,19 @@ class SupervisorDaemonService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        storageContext = SupervisorConfig.deviceProtectedContext(this)
         config = SupervisorConfig(this)
         apkInstaller = SilentApkInstaller(this)
         systemOtaManager = SystemOtaManager(this)
         executor = Executors.newSingleThreadScheduledExecutor()
+        otaExecutor = Executors.newSingleThreadExecutor()
+        cloudExecutor = Executors.newSingleThreadScheduledExecutor()
+        // Prevent the 5s first watchdog tick from duplicating the 20s startup OTA check
+        lastPeriodicCheckMs = System.currentTimeMillis()
 
         startForegroundNotification()
+        SystemIntegrationHelper.ensureKioskNotificationListenerEnabled(this)
+        SystemIntegrationHelper.ensureKioskSystemDefaults(this)
         snapshotCurrentKioskIfNeeded()
 
         // Watchdog + heartbeat tick every 15 seconds
@@ -81,9 +115,17 @@ class SupervisorDaemonService : Service() {
             TimeUnit.SECONDS,
         )
 
-        // Initial OTA check 20 seconds after daemon startup
+        // CloudServer resilience heartbeat every 30 seconds (works even if Kiosk crashes!)
+        cloudExecutor.scheduleWithFixedDelay(
+            { runCloudHeartbeatTick() },
+            10L,
+            30L,
+            TimeUnit.SECONDS,
+        )
+
+        // Single initial OTA check 20 seconds after daemon startup on dedicated otaExecutor
         executor.schedule(
-            { runOtaCheck(force = false) },
+            { scheduleOtaCheck(force = false) },
             20L,
             TimeUnit.SECONDS,
         )
@@ -103,6 +145,8 @@ class SupervisorDaemonService : Service() {
 
     override fun onDestroy() {
         executor.shutdownNow()
+        otaExecutor.shutdownNow()
+        cloudExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -142,7 +186,7 @@ class SupervisorDaemonService : Service() {
                 broadcastStatusToKiosk()
             }
             OtaProtocol.ACTION_CHECK_NOW -> {
-                runOtaCheck(force = true)
+                scheduleOtaCheck(force = true)
             }
             OtaProtocol.ACTION_UPDATE_CONFIG -> {
                 val payload = intent.getStringExtra(OtaProtocol.EXTRA_PAYLOAD_JSON)
@@ -186,15 +230,38 @@ class SupervisorDaemonService : Service() {
             OtaProtocol.ACTION_CANCEL_SYSTEM_OTA -> {
                 systemOtaManager.cancelStagedPackage { broadcastStatusToKiosk() }
             }
+            OtaProtocol.ACTION_DB_BACKUP_RESULT -> {
+                val success = intent.getBooleanExtra(OtaProtocol.EXTRA_SUCCESS, false)
+                handleDbBackupResult(success)
+            }
+            OtaProtocol.ACTION_REBOOT_DEVICE -> {
+                val forceImmediate = intent.getBooleanExtra(OtaProtocol.EXTRA_IMMEDIATE, false)
+                val hb = lastKioskHeartbeat
+                val isBusy = hb != null && (hb.hasPendingPayment || !hb.cartEmpty)
+                if (!forceImmediate && isBusy) {
+                    Log.i(TAG, "Queued deferred safe reboot: customer transaction active")
+                    pendingSafeReboot = PendingSafeReboot(
+                        commandId = null,
+                        requestedAtMs = System.currentTimeMillis(),
+                    )
+                    broadcastStatusToKiosk()
+                } else {
+                    pendingSafeReboot = null
+                    SystemIntegrationHelper.performIdleReboot(this)
+                }
+            }
             INTERNAL_ACTION_INSTALL_RESULT -> {
                 handleInstallResult(intent)
             }
             INTERNAL_ACTION_KIOSK_REPLACED -> {
                 Log.i(TAG, "Detected Kiosk package replaced; ensuring launch & health check")
+                SystemIntegrationHelper.ensureKioskNotificationListenerEnabled(this)
                 launchKiosk("post_package_replaced")
                 broadcastStatusToKiosk()
             }
             INTERNAL_ACTION_ENSURE_KIOSK -> {
+                SystemIntegrationHelper.ensureKioskNotificationListenerEnabled(this)
+                SystemIntegrationHelper.ensureKioskSystemDefaults(this)
                 launchKiosk("boot_or_self_replaced")
                 broadcastStatusToKiosk()
             }
@@ -203,17 +270,36 @@ class SupervisorDaemonService : Service() {
 
     private fun handleKioskHeartbeat(hb: KioskHeartbeat) {
         lastKioskHeartbeat = hb
+        val now = System.currentTimeMillis()
         val pendingTarget = config.pendingHealthCheckTargetVersion
-        if (pendingTarget > 0L && hb.versionCode == pendingTarget) {
-            Log.i(TAG, "Kiosk v$pendingTarget passed health check!")
-            config.pendingHealthCheckTargetVersion = -1L
-            config.pendingHealthCheckStartedAtMs = 0L
-            config.pendingHealthCheckCrashCount = 0
-            appOtaState = AppOtaState.IDLE
-            appOtaDetail = "Kiosk updated & verified: v${hb.versionName} (${hb.versionCode})"
-            snapshotCurrentKioskApk(hb.versionCode)
+        if (pendingTarget > 0L &&
+            hb.versionCode == pendingTarget &&
+            hb.isForeground &&
+            (now - hb.timestampMs) <= 30_000L
+        ) {
+            consecutiveHealthyHeartbeats++
+            if (consecutiveHealthyHeartbeats >= REQUIRED_HEALTHY_HEARTBEATS) {
+                Log.i(TAG, "Kiosk v$pendingTarget passed health check ($consecutiveHealthyHeartbeats heartbeats)!")
+                config.pendingHealthCheckTargetVersion = -1L
+                config.pendingHealthCheckStartedAtMs = 0L
+                config.pendingHealthCheckCrashCount = 0
+                consecutiveHealthyHeartbeats = 0
+                appOtaState = AppOtaState.IDLE
+                appOtaDetail = "Kiosk updated & verified: v${hb.versionName} (${hb.versionCode})"
+                snapshotCurrentKioskApk(hb.versionCode)
+            }
+        } else if (pendingTarget > 0L) {
+            consecutiveHealthyHeartbeats = 0
         } else if (config.lastGoodKioskVersionCode <= 0L && hb.versionCode > 0L) {
             snapshotCurrentKioskApk(hb.versionCode)
+        }
+
+        // If a safe reboot was queued while customer checkout was active, execute once idle
+        val queuedReboot = pendingSafeReboot
+        if (queuedReboot != null && hb.cartEmpty && !hb.hasPendingPayment) {
+            pendingSafeReboot = null
+            executeQueuedSafeReboot(queuedReboot)
+            return
         }
 
         // If a Kiosk APK was downloaded and waiting for an idle window, try installing now
@@ -234,11 +320,45 @@ class SupervisorDaemonService : Service() {
         try {
             val now = System.currentTimeMillis()
 
-            // 1. Periodic remote manifest check
+            // 0. Keep Kiosk privileged system integration healthy (auto-grants notification listener
+            // when Supervisor runs in /system/priv-app with WRITE_SECURE_SETTINGS)
+            SystemIntegrationHelper.ensureKioskNotificationListenerEnabled(this)
+
+            // 0.5. Nightly idle maintenance (rolling DB backup + optional clean reboot)
+            runNightlyMaintenanceIfDue(now)
+
+            // 0.6. Queued deferred safe reboot (executes once Kiosk is idle or times out after 30 min)
+            val queuedReboot = pendingSafeReboot
+            if (queuedReboot != null) {
+                val hb = lastKioskHeartbeat
+                val hbFresh = hb != null && (now - hb.timestampMs) <= HEARTBEAT_FRESHNESS_MS
+                if (hbFresh && hb!!.cartEmpty && !hb.hasPendingPayment) {
+                    pendingSafeReboot = null
+                    executeQueuedSafeReboot(queuedReboot)
+                    return
+                } else if (now - queuedReboot.requestedAtMs > DEFERRED_REBOOT_TIMEOUT_MS) {
+                    pendingSafeReboot = null
+                    val cmdId = queuedReboot.commandId
+                    if (cmdId != null && config.isCloudConfigured()) {
+                        cloudExecutor.execute {
+                            cloudClient.ackCommand(
+                                config.cloudBaseUrl,
+                                config.cloudStoreId,
+                                config.cloudDeviceToken,
+                                cmdId,
+                                "failed",
+                                JSONObject().put("error", "Timed out waiting for kiosk checkout idle"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1. Periodic remote manifest check (runs asynchronously on otaExecutor)
             val intervalMs = config.checkIntervalMinutes * 60_000L
             if (now - lastPeriodicCheckMs >= intervalMs) {
                 lastPeriodicCheckMs = now
-                runOtaCheck(force = false)
+                scheduleOtaCheck(force = false)
             }
 
             // 2. Post-upgrade health verification & auto-rollback check
@@ -292,6 +412,11 @@ class SupervisorDaemonService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Watchdog tick error: ${e.message}", e)
         }
+    }
+
+    private fun scheduleOtaCheck(force: Boolean) {
+        if (checkInProgress.get()) return
+        otaExecutor.execute { runOtaCheck(force = force) }
     }
 
     private fun runOtaCheck(force: Boolean) {
@@ -489,6 +614,32 @@ class SupervisorDaemonService : Service() {
             return
         }
 
+        // Stream system OTA directly into SystemOtaManager staging file to avoid double-copying on /data
+        if (target == "system") {
+            val romVersion = intent.getStringExtra("rom_version") ?: "lan-system-ota"
+            val notes = intent.getStringExtra("release_notes") ?: "Pushed via Manager LAN OTA"
+            val expectedSize = try {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (_: Exception) {
+                -1L
+            }
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    systemOtaManager.stageLocalStream(
+                        input = input,
+                        expectedSizeBytes = expectedSize,
+                        expectedSha256 = expectedSha256,
+                        romVersion = romVersion,
+                        releaseNotes = notes,
+                    ) { broadcastStatusToKiosk() }
+                } ?: throw IllegalStateException("Unable to open pushed system OTA URI")
+            } catch (e: Exception) {
+                config.lastError = "Failed to stage local system OTA: ${e.message}"
+                broadcastStatusToKiosk()
+            }
+            return
+        }
+
         val stagedFile = File(getOtaDir(), "lan_${target}_${System.currentTimeMillis()}.bin")
         try {
             contentResolver.openInputStream(uri)?.use { input ->
@@ -622,6 +773,7 @@ class SupervisorDaemonService : Service() {
                     config.pendingHealthCheckTargetVersion = targetVersion
                     config.pendingHealthCheckStartedAtMs = System.currentTimeMillis()
                     config.pendingHealthCheckCrashCount = 0
+                    consecutiveHealthyHeartbeats = 0
                     appOtaState = AppOtaState.VERIFYING_HEALTH
                     appOtaDetail = "Kiosk v$targetVersion installed; verifying health..."
                     launchKiosk("post_kiosk_upgrade")
@@ -701,19 +853,77 @@ class SupervisorDaemonService : Service() {
         }
     }
 
+    private fun handleDbBackupResult(success: Boolean) {
+        val cal = Calendar.getInstance()
+        val todayYmd = cal.get(Calendar.YEAR) * 10000 +
+            (cal.get(Calendar.MONTH) + 1) * 100 +
+            cal.get(Calendar.DAY_OF_MONTH)
+        val targetDay = if (nightlyBackupInFlightDay > 0) nightlyBackupInFlightDay else todayYmd
+        nightlyBackupInFlightDay = 0
+        if (success) {
+            config.lastNightlyBackupDay = targetDay
+            Log.i(TAG, "Nightly DB backup acknowledged by Kiosk for $targetDay")
+        } else {
+            Log.w(TAG, "Nightly DB backup reported failure by Kiosk for $targetDay")
+            config.lastError = "Nightly DB backup failed on Kiosk"
+        }
+        broadcastStatusToKiosk()
+    }
+
+    private fun runNightlyMaintenanceIfDue(nowMs: Long) {
+        if (!config.nightlyBackupEnabled && !config.nightlyRebootEnabled) return
+        if (nowMs < config.maintenancePauseUntilMs) return
+
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        if (cal.get(Calendar.HOUR_OF_DAY) != config.nightlyMaintenanceHour) return
+
+        val hb = lastKioskHeartbeat ?: return
+        val hbFresh = (nowMs - hb.timestampMs) <= HEARTBEAT_FRESHNESS_MS
+        val kioskIdle = hbFresh && hb.cartEmpty && !hb.hasPendingPayment
+        if (!kioskIdle) return
+
+        val todayYmd = cal.get(Calendar.YEAR) * 10000 +
+            (cal.get(Calendar.MONTH) + 1) * 100 +
+            cal.get(Calendar.DAY_OF_MONTH)
+
+        if (config.nightlyBackupEnabled && config.lastNightlyBackupDay != todayYmd) {
+            val inFlightAndRecent = nightlyBackupInFlightDay == todayYmd &&
+                (nowMs - lastNightlyBackupTriggeredAtMs) < NIGHTLY_BACKUP_ACK_TIMEOUT_MS
+            if (!inFlightAndRecent) {
+                nightlyBackupInFlightDay = todayYmd
+                lastNightlyBackupTriggeredAtMs = nowMs
+                Log.i(TAG, "Triggering nightly rolling DB backup for $todayYmd (awaiting Kiosk ack)")
+                requestKioskDbBackup()
+                broadcastStatusToKiosk()
+            }
+            return
+        }
+
+        if (config.nightlyRebootEnabled && config.lastNightlyRebootDay != todayYmd) {
+            if (config.nightlyBackupEnabled && config.lastNightlyBackupDay != todayYmd) {
+                return
+            }
+            config.lastNightlyRebootDay = todayYmd
+            Log.i(TAG, "Triggering nightly idle reboot for $todayYmd")
+            SystemIntegrationHelper.performIdleReboot(this)
+        }
+    }
+
     private fun canInstallKioskNow(immediate: Boolean): Boolean {
-        val hb = lastKioskHeartbeat
+        val hb = lastKioskHeartbeat ?: return false
         val now = System.currentTimeMillis()
+        // Require a fresh heartbeat in both normal and immediate modes
+        if (now - hb.timestampMs > HEARTBEAT_FRESHNESS_MS) return false
         // Never interrupt an active pending payment
-        if (hb != null && hb.hasPendingPayment) return false
+        if (hb.hasPendingPayment) return false
         if (immediate) {
-            return hb == null || hb.cartEmpty
+            return hb.cartEmpty
         }
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (!OtaPolicy.isWithinWindow(hour, config.updateWindowStartHour, config.updateWindowEndHour)) {
             return false
         }
-        if (hb != null && !hb.isSafeForAutomaticUpgrade(now)) {
+        if (!hb.isSafeForAutomaticUpgrade(now)) {
             return false
         }
         return true
@@ -736,6 +946,8 @@ class SupervisorDaemonService : Service() {
     }
 
     private fun snapshotCurrentKioskIfNeeded() {
+        // Never overwrite the last-known-good rollback APK while an upgrade is still unverified
+        if (config.pendingHealthCheckTargetVersion > 0L) return
         val installedCode = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE)
         if (installedCode > 0L &&
             (config.lastGoodKioskVersionCode != installedCode || !getLastGoodKioskFile().exists())
@@ -812,6 +1024,12 @@ class SupervisorDaemonService : Service() {
             .put("isDeviceOwner", apkInstaller.isDeviceOwner())
             .put("hasSilentInstallPrivilege", apkInstaller.hasSilentInstallPrivilege())
             .put("hasRecoveryPrivilege", systemOtaManager.hasRecoveryPrivilege())
+            .put("hasSecureSettingsPrivilege", SystemIntegrationHelper.hasWriteSecureSettings(this))
+            .put(
+                "kioskNotificationListenerEnabled",
+                SystemIntegrationHelper.isKioskNotificationListenerEnabled(this),
+            )
+            .put("lastNightlyBackupDay", config.lastNightlyBackupDay)
             .put("appOtaState", appOtaState.wireValue)
             .put("appOtaDetail", appOtaDetail)
             .put("lastCheckMs", config.lastCheckMs)
@@ -826,7 +1044,196 @@ class SupervisorDaemonService : Service() {
             .put("systemOta", systemOtaManager.toStatusJson())
     }
 
-    private fun getOtaDir(): File = File(filesDir, "ota").apply { mkdirs() }
+    private fun executeQueuedSafeReboot(req: PendingSafeReboot) {
+        Log.i(TAG, "Kiosk is now idle; executing queued safe reboot (cmdId=${req.commandId})")
+        val cmdId = req.commandId
+        if (cmdId != null && config.isCloudConfigured()) {
+            cloudExecutor.execute {
+                cloudClient.ackCommand(
+                    config.cloudBaseUrl,
+                    config.cloudStoreId,
+                    config.cloudDeviceToken,
+                    cmdId,
+                    "succeeded",
+                    JSONObject().put("agent", "supervisor").put("rebooting", true).put("wasDeferred", true),
+                )
+            }
+        }
+        SystemIntegrationHelper.performIdleReboot(this)
+    }
+
+    private fun runCloudHeartbeatTick() {
+        if (!config.isCloudConfigured()) {
+            if (config.canAutoEnrollCloud()) {
+                val enrolled = cloudClient.enrollDevice(
+                    baseUrl = config.cloudBaseUrl,
+                    storeId = config.cloudStoreId,
+                    enrollKey = config.cloudEnrollKey,
+                    deviceId = config.cloudDeviceId,
+                    label = "SecGo Supervisor (${config.cloudDeviceId.take(8)})",
+                )
+                if (!enrolled.isNullOrBlank()) {
+                    config.cloudDeviceToken = enrolled
+                } else {
+                    return
+                }
+            } else {
+                return
+            }
+        }
+        if (!cloudHeartbeatInFlight.compareAndSet(false, true)) return
+        try {
+            val baseUrl = config.cloudBaseUrl
+            val storeId = config.cloudStoreId
+            val token = config.cloudDeviceToken
+            val hb = lastKioskHeartbeat
+            val dataFreeBytes = try {
+                val stat = StatFs(storageContext.filesDir.absolutePath)
+                stat.availableBytes
+            } catch (_: Exception) {
+                -1L
+            }
+            val payload = JSONObject()
+                .put("agent", "supervisor")
+                .put("kioskVersionCode", PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE))
+                .put("kioskVersionName", PackageVerifier.getInstalledVersionName(this, OtaProtocol.KIOSK_PACKAGE))
+                .put("supervisorVersionCode", PackageVerifier.getInstalledVersionCode(this, OtaProtocol.SUPERVISOR_PACKAGE))
+                .put("supervisorVersionName", PackageVerifier.getInstalledVersionName(this, OtaProtocol.SUPERVISOR_PACKAGE))
+                .put("romVersion", Build.DISPLAY ?: "")
+                .put("dataFreeBytes", dataFreeBytes)
+                .put("cartEmpty", hb?.cartEmpty ?: true)
+                .put("hasPendingPayment", hb?.hasPendingPayment ?: false)
+                .put("isForeground", hb?.isForeground ?: false)
+                .put("notificationListenerBound", SystemIntegrationHelper.isKioskNotificationListenerEnabled(this))
+                .put(
+                    "extra",
+                    JSONObject()
+                        .put("appOtaState", appOtaState.wireValue)
+                        .put("watchdogPaused", System.currentTimeMillis() < config.maintenancePauseUntilMs)
+                        .put("isDeviceOwner", apkInstaller.isDeviceOwner()),
+                )
+
+            val response = cloudClient.sendHeartbeat(baseUrl, storeId, token, payload) ?: return
+            for (cmd in response.pendingCommands) {
+                if (!CloudAgentClient.isSupervisorOwnedCommand(cmd.type)) continue
+                executeSupervisorCloudCommand(baseUrl, storeId, token, cmd)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud heartbeat tick error: ${e.message}")
+        } finally {
+            cloudHeartbeatInFlight.set(false)
+        }
+    }
+
+    private fun executeSupervisorCloudCommand(
+        baseUrl: String,
+        storeId: String,
+        token: String,
+        cmd: CloudCommand,
+    ) {
+        val hb = lastKioskHeartbeat
+        val hasPendingPayment = hb?.hasPendingPayment == true
+        val cartEmpty = hb?.cartEmpty ?: true
+
+        when (cmd.type) {
+            "reboot" -> {
+                if (cmd.safeOnly && (hasPendingPayment || !cartEmpty)) {
+                    Log.i(TAG, "Cloud reboot ${cmd.id} deferred & queued: active cart/payment")
+                    pendingSafeReboot = PendingSafeReboot(
+                        commandId = cmd.id,
+                        requestedAtMs = System.currentTimeMillis(),
+                    )
+                    cloudClient.ackCommand(
+                        baseUrl, storeId, token, cmd.id, "deferred",
+                        JSONObject()
+                            .put("agent", "supervisor")
+                            .put("reason", "Customer checkout active; queued for reboot when idle"),
+                    )
+                    return
+                }
+                pendingSafeReboot = null
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("agent", "supervisor").put("rebooting", true),
+                )
+                val ok = SystemIntegrationHelper.performIdleReboot(this)
+                if (!ok) {
+                    cloudClient.ackCommand(
+                        baseUrl, storeId, token, cmd.id, "failed",
+                        JSONObject().put("error", "REBOOT privilege unavailable"),
+                    )
+                }
+            }
+            "ota_check" -> {
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("agent", "supervisor").put("scheduled", true),
+                )
+                scheduleOtaCheck(force = true)
+            }
+            "ota_system_confirm" -> {
+                val bypassPower = cmd.payload.optBoolean("bypassPowerCheck", false)
+                val (ok, msg) = systemOtaManager.confirmAndInstall(
+                    kioskHasPendingPayment = hasPendingPayment,
+                    bypassPowerCheck = bypassPower,
+                ) { broadcastStatusToKiosk() }
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id,
+                    if (ok) "succeeded" else "failed",
+                    JSONObject().put("agent", "supervisor").put("message", msg),
+                )
+            }
+            "ota_system_cancel" -> {
+                systemOtaManager.cancelStagedPackage { broadcastStatusToKiosk() }
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("agent", "supervisor"),
+                )
+            }
+            "relaunch_kiosk" -> {
+                launchKiosk("cloud_command")
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("agent", "supervisor"),
+                )
+            }
+            "pause_watchdog" -> {
+                val durationMs = cmd.payload.optLong("durationMs", 15 * 60_000L)
+                    .coerceIn(10_000L, 6 * 3600_000L)
+                config.maintenancePauseUntilMs = System.currentTimeMillis() + durationMs
+                broadcastStatusToKiosk()
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("pauseUntilMs", config.maintenancePauseUntilMs),
+                )
+            }
+            "resume_watchdog" -> {
+                config.maintenancePauseUntilMs = 0L
+                broadcastStatusToKiosk()
+                cloudClient.ackCommand(
+                    baseUrl, storeId, token, cmd.id, "succeeded",
+                    JSONObject().put("watchdogPaused", false),
+                )
+            }
+            "update_ota_config" -> {
+                try {
+                    config.applyConfigJson(cmd.payload.toString())
+                    broadcastStatusToKiosk()
+                    cloudClient.ackCommand(
+                        baseUrl, storeId, token, cmd.id, "succeeded",
+                        JSONObject().put("config", config.toJson()),
+                    )
+                } catch (e: Exception) {
+                    cloudClient.ackCommand(
+                        baseUrl, storeId, token, cmd.id, "failed",
+                        JSONObject().put("error", e.message ?: "invalid config"),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun getOtaDir(): File = File(storageContext.filesDir, "ota").apply { mkdirs() }
 
     private fun getLastGoodKioskFile(): File = File(getOtaDir(), "last_known_good_kiosk.apk")
 
@@ -835,6 +1242,10 @@ class SupervisorDaemonService : Service() {
         private const val CHANNEL_ID = "secgo_supervisor_daemon"
         private const val NOTIF_ID = 1001
         private const val HEALTH_CHECK_TIMEOUT_MS = 60_000L
+        private const val HEARTBEAT_FRESHNESS_MS = 120_000L
+        private const val REQUIRED_HEALTHY_HEARTBEATS = 2
+        private const val NIGHTLY_BACKUP_ACK_TIMEOUT_MS = 10 * 60_000L
+        private const val DEFERRED_REBOOT_TIMEOUT_MS = 30 * 60_000L
 
         const val ROLE_KIOSK = "kiosk"
         const val ROLE_SUPERVISOR = "supervisor"

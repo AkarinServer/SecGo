@@ -33,6 +33,9 @@
     <uses-permission
         android:name="android.permission.ACCESS_CACHE_FILESYSTEM"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="false"
@@ -53,6 +56,7 @@
 
         <service
             android:name=".service.SupervisorDaemonService"
+            android:directBootAware="true"
             android:enabled="true"
             android:exported="true"
             android:permission="com.secgo.permission.OTA_CONTROL" />
@@ -72,6 +76,8 @@
                 <action android:name="com.secgo.supervisor.ACTION_INSTALL_LOCAL_PACKAGE" />
                 <action android:name="com.secgo.supervisor.ACTION_CONFIRM_SYSTEM_OTA" />
                 <action android:name="com.secgo.supervisor.ACTION_CANCEL_SYSTEM_OTA" />
+                <action android:name="com.secgo.supervisor.ACTION_DB_BACKUP_RESULT" />
+                <action android:name="com.secgo.supervisor.ACTION_REBOOT_DEVICE" />
             </intent-filter>
         </receiver>
 

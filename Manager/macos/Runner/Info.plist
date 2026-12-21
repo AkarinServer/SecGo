@@ -13,7 +13,20 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>SecGo Manager</string>
+	<key>CFBundleDisplayName</key>
+	<string>SecGo Manager</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描收银机配对二维码和商品条码。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于发现并连接局域网内的 SecGo 收银终端。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

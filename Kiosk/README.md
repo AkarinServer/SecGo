@@ -2,13 +2,13 @@
 
 <img alt="SecGo Kiosk Icon" src="assets/branding/secgo-kiosk-icon.png" width="200" />
 
-The customer-facing self-checkout application designed for an Android tablet (specifically optimized for Samsung OLED screens).
+The customer-facing self-checkout application designed for the HST-D1 all-in-one Android kiosk (RK3399, eDP 1920×1080 LCD).
 
 ## Features
 *   **Continuous Scanning:** Always-on barcode scanner for rapid item entry.
 *   **Shopping Cart:** Real-time list of scanned items and total calculation.
 *   **Payment:** Displays the store's payment QR code for the customer to scan with their banking app.
-*   **OLED Optimization:** Dark theme with pure black backgrounds to save battery and prevent burn-in.
+*   **LCD Display & Backlight Optimization:** Daylight-first crisp white theme, LCD-calibrated deep slate dark mode, immersive fullscreen, and automatic LCD backlight dimming on idle standby.
 *   **Admin Confirmation:** Hidden feature to reset the transaction.
     *   **Action:** Tap the QR code/image area 5 times.
     *   **PIN:** `1234` (hardcoded for v0.1.0).

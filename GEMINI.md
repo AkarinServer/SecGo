@@ -1,44 +1,34 @@
-# GEMINI - Vending Machine Ecosystem
+# GEMINI - SecGo Self-Checkout Ecosystem
 
 ## Overview
-This project is a complete self-checkout solution for small supermarkets. It allows a store owner to manage their inventory and pricing via a mobile app, while customers use a dedicated tablet kiosk to scan items and pay via a merchant-provided QR code.
+SecGo is an offline-first, cloud-synced self-checkout ecosystem for convenience stores and small supermarkets. Store owners manage inventory, pricing, payment QRs, and fleet operations via the Manager App (Android/iOS/macOS/Windows) or the Cloudflare-hosted Flutter Web WASM Console, while customers scan items and pay via merchant QR codes on dedicated Android kiosk terminals.
 
-The system is designed to operate on a **local network**, ensuring speed and reliability without dependence on external cloud services (except for optional product lookups).
+The system operates reliably **fully offline on a local network** while automatically syncing with **CloudServer (Cloudflare Workers + Durable Objects)** whenever internet connectivity is available.
 
 ## Architecture
-The ecosystem consists of three main components:
+The ecosystem consists of four main components:
 
-1.  **Server (Rust):** The brain of the operation.
-    *   **Responsibility:** Stores the "Source of Truth" for product data and the payment QR code.
-    *   **Database:** SQLite.
-    *   **API:** RESTful JSON API.
-    *   **External Integration:** Falls back to OpenFoodFacts API for unknown barcodes.
+1. **CloudServer (TypeScript / Cloudflare Workers + Durable Objects SQLite):**
+   * **Responsibility:** Multi-store sync hub, real-time Hibernation WebSocket control plane, Google/Microsoft OIDC admin auth & allowlist/session management, cached AliCloud barcode lookup proxy, device backups, and 30-day PITR bookmarks.
+   * **Zero-Config Enrollment:** Pre-shared `DEVICE_ENROLL_KEY` enables Kiosk and Supervisor to auto-enroll on first boot by device UUID without manual pairing.
 
-2.  **Manager App (Flutter):** The owner's tool.
-    *   **Responsibility:** Input and update data.
-    *   **Key Features:** Barcode scanning, price editing, QR code image upload.
+2. **Manager App & Web Console (Flutter):**
+   * **Responsibility:** Dual-mode (LAN + Cloud) store owner tool.
+   * **Key Features:** Native cross-platform OIDC sign-in, barcode scanning, product CRUD & CSV import/export, full-range SQL revenue & gross-profit analytics, payment QR upload, remote fleet control, and disaster recovery (backups & PITR).
+   * **Web Constraint:** `CloudConsoleScreen` and `CloudApiClient` are strictly pure-Dart (zero `dart:io` or `sqflite`) for Flutter Web SkWasm builds.
 
-3.  **Kiosk App (Flutter):** The customer's interface.
-    *   **Responsibility:** Checkout experience.
-    *   **Key Features:** Continuous scanning, cart management, payment display.
-    *   **Hardware Target:** Android Tablet (Samsung OLED).
+3. **Kiosk App (Flutter Android):**
+   * **Responsibility:** Unattended customer checkout experience + embedded LAN HTTP `:8081` server.
+   * **Key Features:** Continuous USB HID scanning, no-barcode grid, voice prompts, Alipay/WeChat notification verification, auto-cancel payment timeout, real-time incremental order/stock sync to Cloud, and upward LAN-to-Cloud config/QR sync.
+   * **Hardware Target:** HST-D1 All-in-One Kiosk (RK3399, eDP 1920×1080 LCD, USB HID Barcode Scanner).
 
-## Data Flow
-1.  **Owner** uses *Manager App* to scan a new item.
-2.  *Manager App* queries *Server*.
-3.  *Server* checks local DB. If missing, checks *OpenFoodFacts*.
-4.  *Server* returns product details.
-5.  **Owner** sets the price and saves.
-6.  **Customer** scans the item at the *Kiosk*.
-7.  *Kiosk* retrieves the price from *Server* and adds to cart.
-8.  **Customer** proceeds to pay. *Kiosk* displays the *Payment QR* fetched from *Server*.
-9.  **Owner** confirms payment (visually/externally) and enters PIN on *Kiosk* to reset.
+4. **Supervisor App (Kotlin Android Device Owner):**
+   * **Responsibility:** Unattended hardware reliability daemon.
+   * **Key Features:** Foreground kiosk watchdog, deferred idle-safe reboot queue, nightly backup, silent App & ROM OTA via GitHub Releases, and cloud remote command execution.
 
 ## Directory Structure
-*   `/Server`: Rust Actix-web project.
-*   `/Manager`: Flutter mobile app project.
-*   `/Kiosk`: Flutter tablet app project.
-*   `todo.md`: Project task tracker.
-*   `constitution.md`: Project rules and goals.
-*   `DESIGN.md`: Detailed design document.
-*   `IMPLEMENTATION.md`: Implementation journal and plan.
+* `/CloudServer`: Cloudflare Workers + Durable Objects backend & Web Console deployment scripts.
+* `/Manager`: Flutter multi-platform owner app & Web WASM console.
+* `/Kiosk`: Flutter Android self-checkout kiosk app.
+* `/Supervisor`: Kotlin Android Device Owner watchdog & OTA daemon.
+* `.github/workflows`: CI (`ci.yml`) and release (`release.yml`) automation.

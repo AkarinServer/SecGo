@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:lpinyin/lpinyin.dart';
 import 'package:manager/db/database_helper.dart';
 import 'package:manager/l10n/app_localizations.dart';
 import 'package:manager/models/product.dart';
 import 'package:manager/services/api_service.dart';
+import 'package:manager/services/cloud_auth_service.dart';
+import 'package:manager/services/cloud_local_sync_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -28,21 +32,27 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   final _sizeController = TextEditingController();
   final _costPriceController = TextEditingController();
   final _stockController = TextEditingController();
+  final _barcodeFocusNode = FocusNode();
   final _priceFocusNode = FocusNode();
 
   final ApiService _apiService = ApiService();
   final KioskConnectionService _connectionService = KioskConnectionService();
 
+  bool get _isDesktop =>
+      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+
   bool _isLoading = false;
   bool _isSaving = false;
   bool _noBarcodeMode = false;
   bool _isEditingExistingNoBarcode = false;
+  Product? _loadedProduct;
   List<String> _existingCategories = [];
 
   @override
   void initState() {
     super.initState();
     _connectionService.addListener(_onConnectionChange);
+    CloudAuthService.instance.addListener(_onConnectionChange);
     _priceFocusNode.addListener(() {
       if (!_priceFocusNode.hasFocus) {
         _normalizePriceOnBlur();
@@ -60,6 +70,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   @override
   void dispose() {
     _connectionService.removeListener(_onConnectionChange);
+    CloudAuthService.instance.removeListener(_onConnectionChange);
     _barcodeController.dispose();
     _nameController.dispose();
     _priceController.dispose();
@@ -68,6 +79,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     _sizeController.dispose();
     _costPriceController.dispose();
     _stockController.dispose();
+    _barcodeFocusNode.dispose();
     _priceFocusNode.dispose();
     super.dispose();
   }
@@ -90,15 +102,33 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
     final localProduct = await DatabaseHelper.instance.getProduct(barcode, includeDeleted: true);
     Product? product = localProduct;
+    var hasLocalOrKioskPrice = localProduct != null;
+
+    if (product == null) {
+      final kiosk = _connectionService.connectedKiosk;
+      if (kiosk != null) {
+        final remoteProduct = await KioskClientService().fetchProductFromKiosk(
+          kiosk.ip,
+          kiosk.port,
+          kiosk.pin,
+          barcode,
+        );
+        if (remoteProduct != null) {
+          product = remoteProduct;
+          hasLocalOrKioskPrice = true;
+        }
+      }
+    }
 
     product ??= await _apiService.getProduct(barcode);
 
     if (product != null && mounted) {
+      _loadedProduct = hasLocalOrKioskPrice ? product : null;
       _nameController.text = product.name;
       _typeController.text = product.type ?? '';
       _brandController.text = product.brand ?? '';
       _sizeController.text = product.size ?? '';
-      if (localProduct != null) {
+      if (hasLocalOrKioskPrice) {
         _priceController.text = product.price.toStringAsFixed(2);
         _costPriceController.text =
             product.costPrice != null ? product.costPrice!.toStringAsFixed(2) : '';
@@ -229,19 +259,56 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     final sizeText = _sizeController.text.trim();
     final costText = _costPriceController.text.trim();
     final stockText = _stockController.text.trim();
+    double? parsedCost;
+    if (costText.isNotEmpty) {
+      parsedCost = double.tryParse(costText);
+      if (parsedCost == null || !parsedCost.isFinite || parsedCost < 0) {
+        if (mounted) {
+          setState(() => _isSaving = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('进价格式无效，请输入非负数字')),
+          );
+        }
+        return;
+      }
+      parsedCost = double.parse(parsedCost.toStringAsFixed(2));
+    }
+    int? parsedStock;
+    if (stockText.isNotEmpty) {
+      parsedStock = int.tryParse(stockText);
+      if (parsedStock == null || parsedStock < 0) {
+        if (mounted) {
+          setState(() => _isSaving = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('库存格式无效，请输入非负整数')),
+          );
+        }
+        return;
+      }
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final prev = _loadedProduct != null && _loadedProduct!.barcode == barcode
+        ? _loadedProduct
+        : await DatabaseHelper.instance.getProduct(barcode, includeDeleted: true);
+    final stockChanged = prev == null || parsedStock != prev.stock;
+    final nextStockAt = stockChanged ? now : prev.stockUpdatedAt;
+    final nextLastUpdated = now >= nextStockAt ? now : nextStockAt;
 
     final product = Product(
       barcode: barcode,
       name: name,
       price: double.parse(_priceController.text.trim()),
-      lastUpdated: DateTime.now().millisecondsSinceEpoch,
+      lastUpdated: nextLastUpdated,
+      metaUpdatedAt: now,
+      stockUpdatedAt: nextStockAt,
       type: typeText.isEmpty ? null : typeText,
       brand: brandText.isEmpty ? null : brandText,
       size: sizeText.isEmpty ? null : sizeText,
       pinyin: pinyin,
       initials: initials,
-      costPrice: costText.isEmpty ? null : double.tryParse(costText),
-      stock: stockText.isEmpty ? null : int.tryParse(stockText),
+      costPrice: parsedCost,
+      stock: parsedStock,
       deleted: false,
     );
 
@@ -250,20 +317,28 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       await _loadCategories();
 
       final kiosk = _connectionService.connectedKiosk;
+      final cloudSignedIn = CloudAuthService.instance.isSignedIn;
       var syncMessage = l10n.successSave;
+      var lanOk = true;
+      var cloudOk = true;
       if (kiosk != null) {
         final client = KioskClientService();
-        final success = await client.pushProductsToKiosk(
+        lanOk = await client.pushProductsToKiosk(
           kiosk.ip,
           kiosk.port,
           kiosk.pin,
           [product],
         );
-        if (!success) {
-          syncMessage = '已保存到本地，推送收银机失败（稍后可一键同步）';
-        }
-      } else {
-        syncMessage = '已离线保存到本地，连接收银机后将自动同步';
+      }
+      if (cloudSignedIn) {
+        cloudOk = await CloudLocalSyncService.instance.pushProductsIfSignedIn([product]);
+      }
+      if (kiosk == null && !cloudSignedIn) {
+        syncMessage = '已离线保存到本地，连接收银机或登录云端后将自动同步';
+      } else if (!lanOk || !cloudOk) {
+        syncMessage = '已保存到本地，部分推送失败（稍后可一键同步）';
+      } else if (kiosk == null && cloudSignedIn) {
+        syncMessage = '已保存并实时同步到云端（门店终端将自动拉取）';
       }
 
       if (!mounted) return;
@@ -273,7 +348,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       if (continueScanningNext && widget.initialBarcode == null) {
         _resetForNextEntry();
         if (!_noBarcodeMode) {
-          await _scanBarcode();
+          if (_isDesktop) {
+            _barcodeFocusNode.requestFocus();
+          } else {
+            await _scanBarcode();
+          }
         }
       } else {
         Navigator.pop(context, true);
@@ -302,6 +381,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isConnected = _connectionService.hasConnectedKiosk;
+    final isCloudSignedIn = CloudAuthService.instance.isSignedIn;
     final canToggleNoBarcode = widget.initialBarcode == null;
 
     return Scaffold(
@@ -320,13 +400,20 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
-                          color: Colors.amber.withValues(alpha: 0.16),
+                          color: (isCloudSignedIn ? Colors.blue : Colors.amber)
+                              .withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.amber.shade700),
+                          border: Border.all(
+                            color: isCloudSignedIn
+                                ? Colors.blue.shade600
+                                : Colors.amber.shade700,
+                          ),
                         ),
-                        child: const Text(
-                          '当前离线模式：修改将保存在本地，连上收银机后一键同步即可生效。',
-                          style: TextStyle(fontSize: 13),
+                        child: Text(
+                          isCloudSignedIn
+                              ? '云端模式：保存后将实时上传云端并推送到门店收银机。'
+                              : '当前离线模式：修改将保存在本地，连上收银机或登录云端后一键同步即可生效。',
+                          style: const TextStyle(fontSize: 13),
                         ),
                       ),
                     if (canToggleNoBarcode)
@@ -349,13 +436,35 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                           Expanded(
                             child: TextFormField(
                               controller: _barcodeController,
-                              decoration: InputDecoration(labelText: l10n.barcodeLabel),
+                              focusNode: _barcodeFocusNode,
+                              decoration: InputDecoration(
+                                labelText: _isDesktop
+                                    ? '${l10n.barcodeLabel}（支持 USB 扫码枪或回车查询）'
+                                    : l10n.barcodeLabel,
+                              ),
                               enabled: !_isSaving && widget.initialBarcode == null,
+                              onFieldSubmitted: (value) {
+                                final code = value.trim();
+                                if (code.isNotEmpty) {
+                                  _loadProduct(code);
+                                }
+                              },
                               validator: (value) =>
                                   (value == null || value.trim().isEmpty) ? l10n.barcodeRequired : null,
                             ),
                           ),
-                          if (widget.initialBarcode == null)
+                          if (widget.initialBarcode == null && _isDesktop)
+                            IconButton(
+                              tooltip: '查询条码商品信息',
+                              icon: const Icon(Icons.search),
+                              onPressed: !_isSaving
+                                  ? () {
+                                      final code = _barcodeController.text.trim();
+                                      if (code.isNotEmpty) _loadProduct(code);
+                                    }
+                                  : null,
+                            ),
+                          if (widget.initialBarcode == null && !_isDesktop)
                             IconButton(
                               icon: const Icon(Icons.qr_code_scanner),
                               onPressed: !_isSaving ? _scanBarcode : null,
@@ -468,8 +577,14 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                       OutlinedButton.icon(
                         onPressed:
                             !_isSaving ? () => _saveProduct(continueScanningNext: true) : null,
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: Text(_noBarcodeMode ? '保存并继续录入下一个' : '保存并继续扫描下一个'),
+                        icon: Icon(
+                          _noBarcodeMode || _isDesktop
+                              ? Icons.add_circle_outline
+                              : Icons.qr_code_scanner,
+                        ),
+                        label: Text(
+                          _noBarcodeMode || _isDesktop ? '保存并继续录入下一个' : '保存并继续扫描下一个',
+                        ),
                       ),
                     ],
                   ],
