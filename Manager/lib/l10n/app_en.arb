@@ -40,7 +40,7 @@
   "backupCreateFailed": "Failed to create backup",
   "backupCreateFailedWithReason": "Backup failed: {reason}",
   "confirmRestore": "Confirm Restore",
-  "restoreOverwriteWarning": "This will overwrite the products on the Kiosk with this backup. Orders will be preserved. Continue?",
+  "restoreOverwriteWarning": "This will overwrite products, store config, and payment QRs on the target Kiosk. Local orders and admin PIN will be preserved. Continue?",
   "restore": "Restore",
   "restoreCompleted": "Restore completed successfully",
   "restoreFailed": "Restore failed",

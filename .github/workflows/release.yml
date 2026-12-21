@@ -8,7 +8,39 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Verify Kiosk
+        working-directory: Kiosk
+        run: |
+          cp .env_template .env
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Verify Manager
+        working-directory: Manager
+        run: |
+          cp .env_template .env
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Verify Supervisor
+        working-directory: Supervisor
+        run: ./gradlew --build-cache testDebugUnitTest
+
   build-release:
+    needs: verify
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -50,7 +82,8 @@ jobs:
             echo "SECGO_KEY_PASSWORD=$SECGO_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "Configured fixed release keystore for OTA-compatible upgrades."
           else
-            echo "::warning::SECGO_KEYSTORE_BASE64 not set; falling back to ephemeral debug signing (in-place OTA upgrades require fixed keystore secrets)."
+            echo "::error::SECGO_KEYSTORE_BASE64 is required for release builds (refusing to fall back to ephemeral debug signing)."
+            exit 1
           fi
 
       - name: Build Flutter APK

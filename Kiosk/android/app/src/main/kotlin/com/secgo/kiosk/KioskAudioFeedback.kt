@@ -26,10 +26,15 @@ class KioskAudioFeedback(context: Context) {
                     ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                         result != TextToSpeech.LANG_NOT_SUPPORTED
                     if (!ttsReady) {
-                        tts?.setLanguage(Locale.CHINA)
-                        ttsReady = true
+                        val fallback = tts?.setLanguage(Locale.CHINA)
+                        ttsReady = fallback != TextToSpeech.LANG_MISSING_DATA &&
+                            fallback != TextToSpeech.LANG_NOT_SUPPORTED
                     }
-                    tts?.setSpeechRate(1.05f)
+                    if (ttsReady) {
+                        tts?.setSpeechRate(1.05f)
+                    } else {
+                        Log.w(TAG, "TextToSpeech Chinese language unavailable (result=$result)")
+                    }
                 } else {
                     ttsReady = false
                 }
@@ -60,13 +65,26 @@ class KioskAudioFeedback(context: Context) {
         }
     }
 
-    fun speak(text: String) {
+    fun isTtsReady(): Boolean = ttsReady
+
+    fun speak(text: String): Boolean {
         val clean = text.trim()
-        if (clean.isEmpty() || !ttsReady) return
-        try {
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "secgo_${System.currentTimeMillis()}")
+        if (clean.isEmpty() || !ttsReady) return false
+        return try {
+            val rc = tts?.speak(
+                clean,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "secgo_${System.currentTimeMillis()}",
+            )
+            val ok = rc == TextToSpeech.SUCCESS
+            if (!ok) {
+                Log.w(TAG, "TTS speak returned non-success code=$rc")
+            }
+            ok
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed: ${e.message}")
+            false
         }
     }
 

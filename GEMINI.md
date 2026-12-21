@@ -21,7 +21,7 @@ The ecosystem consists of three main components:
 3.  **Kiosk App (Flutter):** The customer's interface.
     *   **Responsibility:** Checkout experience.
     *   **Key Features:** Continuous scanning, cart management, payment display.
-    *   **Hardware Target:** Android Tablet (Samsung OLED).
+    *   **Hardware Target:** HST-D1 All-in-One Kiosk (RK3399, eDP 1920×1080 LCD, USB HID Barcode Scanner).
 
 ## Data Flow
 1.  **Owner** uses *Manager App* to scan a new item.

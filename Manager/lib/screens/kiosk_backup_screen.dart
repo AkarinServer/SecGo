@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -21,7 +22,7 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
   final KioskClientService _kioskService = KioskClientService();
   final KioskConnectionService _connectionService = KioskConnectionService();
   List<_BackupEntry> _backups = [];
-  bool _showAllKiosks = true;
+  bool _showAllKiosks = false;
   bool _isLoading = false;
 
   @override
@@ -68,7 +69,14 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
             .where((f) => f.path.endsWith('.db'))
             .toList();
         for (final f in dbFiles) {
-          entries.add(_BackupEntry(file: f, sourceKioskId: sourceId, modified: f.statSync().modified));
+          entries.add(
+            _BackupEntry(
+              file: f,
+              sourceKioskId: sourceId,
+              sourceKey: name,
+              modified: f.statSync().modified,
+            ),
+          );
         }
       }
     } else {
@@ -81,7 +89,14 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
             .where((f) => f.path.endsWith('.db'))
             .toList();
         for (final f in dbFiles) {
-          entries.add(_BackupEntry(file: f, sourceKioskId: widget.kiosk.id, modified: f.statSync().modified));
+          entries.add(
+            _BackupEntry(
+              file: f,
+              sourceKioskId: widget.kiosk.id,
+              sourceKey: kioskKey,
+              modified: f.statSync().modified,
+            ),
+          );
         }
       }
     }
@@ -160,7 +175,55 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
     }
   }
 
-  Future<void> _restoreBackup(File file) async {
+  Future<void> _importAndRestoreLocalDb() async {
+    final l10n = AppLocalizations.of(context)!;
+    if (!_isConnected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.kioskNotConnected)),
+      );
+      return;
+    }
+    const typeGroup = XTypeGroup(
+      label: 'SQLite 备份文件 (.db)',
+      extensions: ['db', 'sqlite', 'sqlite3'],
+    );
+    final picked = await openFile(acceptedTypeGroups: [typeGroup]);
+    if (picked == null || !mounted) return;
+    await _restoreBackup(
+      File(picked.path),
+      sourceLabel: '外部本地文件 (${path.basename(picked.path)})',
+      isCrossKiosk: true,
+    );
+  }
+
+  Future<void> _exportBackupFile(File file) async {
+    final suggestedName = path.basename(file.path);
+    final saveLocation = await getSaveLocation(
+      suggestedName: suggestedName,
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'SQLite 备份 (.db)', extensions: ['db']),
+      ],
+    );
+    if (saveLocation == null || !mounted) return;
+    try {
+      await file.copy(saveLocation.path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已导出备份到：${saveLocation.path}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _restoreBackup(
+    File file, {
+    String? sourceLabel,
+    bool isCrossKiosk = false,
+  }) async {
     final l10n = AppLocalizations.of(context)!;
     if (!_isConnected) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -169,11 +232,48 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
       return;
     }
 
+    final targetName = (widget.kiosk.name ?? '').trim().isNotEmpty
+        ? widget.kiosk.name!.trim()
+        : widget.kiosk.ip;
+    final targetDev = (widget.kiosk.deviceId ?? '').trim();
+    final targetIdentity = targetDev.isNotEmpty
+        ? '$targetName (设备 $targetDev)'
+        : '$targetName (${widget.kiosk.ip})';
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l10n.confirmRestore),
-        content: Text(l10n.restoreOverwriteWarning),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('目标终端：$targetIdentity',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (sourceLabel != null) ...[
+              const SizedBox(height: 4),
+              Text('备份来源：$sourceLabel'),
+            ],
+            const SizedBox(height: 10),
+            if (isCrossKiosk) ...[
+              Container(
+                padding: const EdgeInsets.all(8),
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  '警告：该备份来自其他终端或外部文件，恢复后会把该备份中的收款码和门店配置写入当前收银机，请务必核对！',
+                  style: TextStyle(color: Colors.red, fontSize: 12),
+                ),
+              ),
+            ],
+            const Text(
+              '此操作将覆盖目标终端的商品目录、门店配置与收款码（本地订单历史与管理员 PIN 码将保留）。恢复前终端会自动留存本地快照，是否继续？',
+            ),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -236,13 +336,30 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.all(16.0),
-                  child: ElevatedButton.icon(
-                    onPressed: isConnected ? _createBackup : null,
-                    icon: const Icon(Icons.save),
-                    label: Text(l10n.createNewBackup),
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 50),
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: isConnected ? _createBackup : null,
+                          icon: const Icon(Icons.save),
+                          label: Text(l10n.createNewBackup),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: isConnected ? _importAndRestoreLocalDb : null,
+                          icon: const Icon(Icons.upload_file),
+                          label: const Text('选择本地 .db 恢复'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Padding(
@@ -289,9 +406,29 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
                               leading: const Icon(Icons.backup),
                               title: Text(name),
                               subtitle: Text('$date • $sourceLabel'),
-                              trailing: ElevatedButton(
-                                onPressed: isConnected ? () => _restoreBackup(file) : null,
-                                child: Text(l10n.restore),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (Platform.isMacOS ||
+                                      Platform.isWindows ||
+                                      Platform.isLinux)
+                                    IconButton(
+                                      tooltip: '导出到指定位置',
+                                      icon: const Icon(Icons.download_outlined),
+                                      onPressed: () => _exportBackupFile(file),
+                                    ),
+                                  ElevatedButton(
+                                    onPressed: isConnected
+                                        ? () => _restoreBackup(
+                                              file,
+                                              sourceLabel: sourceLabel,
+                                              isCrossKiosk:
+                                                  entry.sourceKey != _kioskBackupKey(),
+                                            )
+                                        : null,
+                                    child: Text(l10n.restore),
+                                  ),
+                                ],
                               ),
                             );
                           },
@@ -306,11 +443,13 @@ class _KioskBackupScreenState extends State<KioskBackupScreen> {
 class _BackupEntry {
   final File file;
   final int? sourceKioskId;
+  final String sourceKey;
   final DateTime modified;
 
   const _BackupEntry({
     required this.file,
     required this.sourceKioskId,
+    required this.sourceKey,
     required this.modified,
   });
 }

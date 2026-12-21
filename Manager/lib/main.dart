@@ -1,11 +1,37 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:manager/screens/home_screen.dart';
-import 'package:manager/l10n/app_localizations.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:manager/l10n/app_localizations.dart';
+import 'package:manager/screens/entry_screen.dart';
+import 'package:manager/services/cloud_auth_service.dart';
+import 'package:material_ui/material_ui.dart';
+
+const String _defineCloudBaseUrl = String.fromEnvironment('CLOUD_BASE_URL');
+const String _defineGoogleClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
+const String _defineMicrosoftClientId = String.fromEnvironment('MICROSOFT_CLIENT_ID');
+const String _defineMicrosoftTenantId =
+    String.fromEnvironment('MICROSOFT_TENANT_ID', defaultValue: 'common');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env");
+  try {
+    await dotenv.load(fileName: '.env');
+  } catch (_) {
+    // Optional on Flutter Web / Cloudflare Pages where config is provided via --dart-define or UI
+  }
+
+  String envOrDefine(String key, String fallback) {
+    if (fallback.isNotEmpty) return fallback;
+    if (dotenv.isInitialized) {
+      return (dotenv.env[key] ?? '').trim();
+    }
+    return '';
+  }
+
+  await CloudAuthService.instance.init(
+    defaultBaseUrl: envOrDefine('CLOUD_BASE_URL', _defineCloudBaseUrl),
+    defaultGoogleClientId: envOrDefine('GOOGLE_CLIENT_ID', _defineGoogleClientId),
+    defaultMicrosoftClientId: envOrDefine('MICROSOFT_CLIENT_ID', _defineMicrosoftClientId),
+    defaultMicrosoftTenantId: envOrDefine('MICROSOFT_TENANT_ID', _defineMicrosoftTenantId),
+  );
 
   runApp(const MyApp());
 }
@@ -16,6 +42,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
       onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -23,7 +50,7 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const HomeScreen(),
+      home: buildEntryScreen(),
     );
   }
 }

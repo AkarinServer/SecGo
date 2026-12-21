@@ -1,24 +1,24 @@
-# Vending Machine Manager
+# SecGo Manager
 
 <img alt="SecGo Manager Icon" src="assets/branding/secgo-manager-icon.png" width="200" />
 
-A Flutter application for store owners to manage their product inventory and settings.
+A Flutter application for store owners to manage SecGo Kiosk terminals over LAN (inventory, pricing, payment QRs, backups, orders, and OTA).
 
 ## Features
-*   **Scan & Add Products:** Scan a product barcode to add it to the system. If the product exists in the OpenFoodFacts database, details are auto-filled.
-*   **Edit Prices:** Update product prices easily.
-*   **Upload Payment QR:** Select an image from the gallery to set as the store's payment QR code (displayed on the Kiosk).
+*   **Scan & Add Products:** Scan a product barcode to add or update it locally and sync directly to paired Kiosk terminals. Unknown barcodes can optionally be queried via configured external barcode API (e.g., AliCloud).
+*   **Edit Prices & Stock:** Quick-edit prices/stock, import/export CSV, and bidirectional field-level sync with Kiosks.
+*   **Upload Payment QR:** Manage per-provider payment QR codes (WeChat Pay, Alipay, custom) bound to the target Kiosk.
+*   **Backup, Restore & OTA:** Download/restore SQLite backups and manage Kiosk/Supervisor/System OTA updates.
 
 ## Tech Stack
 *   **Framework:** Flutter
 *   **Scanning:** `mobile_scanner`
-*   **Networking:** `http`
-*   **Local Storage:** `hive`
-*   **Image Picking:** `image_picker`
+*   **Networking:** `http` (LAN direct connection to Kiosk embedded HTTP server)
+*   **Local Storage:** `sqflite` + `shared_preferences`
+*   **Image Picking:** `image_picker` / `file_selector`
 
 ## Setup & Run
-1.  Ensure the **Server** is running at `http://127.0.0.1:8080`.
-    *   *Note: If running on Android Emulator, the app uses `10.0.2.2`. If on iOS Simulator, it uses `127.0.0.1`. For real devices, update `baseUrl` in `lib/services/api_service.dart` with your machine's local IP.*
+1.  Copy `.env_template` to `.env` (optional `ALI_CLOUD_APP_CODE` for external barcode lookup).
 2.  Navigate to the `Manager` directory:
     ```bash
     cd Manager
@@ -27,11 +27,11 @@ A Flutter application for store owners to manage their product inventory and set
     ```bash
     flutter pub get
     ```
-4.  Run the app:
+4.  Run the app and pair with your Kiosk terminal over LAN:
     ```bash
     flutter run
     ```
 
 ## Permissions
-*   **Camera:** Required for scanning barcodes.
-*   **Photo Library:** Required for uploading the QR code image.
+*   **Camera:** Required for scanning product barcodes and Kiosk pairing QR codes.
+*   **Photo Library:** Required for uploading payment QR code images.

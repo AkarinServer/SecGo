@@ -153,6 +153,51 @@ class KioskClientService {
     }
   }
 
+  Future<Map<String, dynamic>?> _fetchNotificationJson(
+    String ip,
+    int port,
+    String pin,
+    String path,
+  ) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port$path'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 3));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map) return null;
+      return Map<String, dynamic>.from(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchNotificationDiagnostics(
+    String ip,
+    int port,
+    String pin,
+  ) async {
+    final results = await Future.wait([
+      _fetchNotificationJson(ip, port, pin, '/notifications/alipay'),
+      _fetchNotificationJson(ip, port, pin, '/notifications/alipay/latest'),
+      _fetchNotificationJson(ip, port, pin, '/notifications/alipay/payment/latest'),
+      _fetchNotificationJson(ip, port, pin, '/notifications/wechat'),
+      _fetchNotificationJson(ip, port, pin, '/notifications/wechat/latest'),
+      _fetchNotificationJson(ip, port, pin, '/notifications/wechat/payment/latest'),
+    ]);
+    return {
+      'alipayState': results[0],
+      'alipayLatest': results[1],
+      'alipayPaymentLatest': results[2],
+      'wechatState': results[3],
+      'wechatLatest': results[4],
+      'wechatPaymentLatest': results[5],
+    };
+  }
+
   Future<bool> syncProductsToKiosk(String ip, int port, String pin) async {
     return await bidirectionalSync(ip, port, pin);
   }
@@ -225,6 +270,138 @@ class KioskClientService {
     return found.values.toList();
   }
 
+  Future<Map<String, dynamic>?> fetchDiagnostics(
+    String ip,
+    int port,
+    String pin,
+  ) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/diagnostics'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map) return null;
+      return Map<String, dynamic>.from(data);
+    } catch (e) {
+      debugPrint('Error fetching kiosk diagnostics: $e');
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> fetchPaymentQrs(
+    String ip,
+    int port,
+    String pin, {
+    bool includeData = false,
+  }) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse(
+              'http://$ip:$port/payment_qrs${includeData ? "?include_data=1" : ""}',
+            ),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      if (data is! Map) return null;
+      return Map<String, dynamic>.from(data);
+    } catch (e) {
+      debugPrint('Error fetching payment QRs: $e');
+      return null;
+    }
+  }
+
+  Future<OtaActionResult> deletePaymentQr(
+    String ip,
+    int port,
+    String pin,
+    String provider,
+  ) async {
+    final key = provider.trim().toLowerCase();
+    if (key.isEmpty) return const OtaActionResult.failure('Empty provider');
+    try {
+      final response = await _client
+          .delete(
+            Uri.parse('http://$ip:$port/payment_qr/${Uri.encodeComponent(key)}'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 200) {
+        return OtaActionResult.success(response.body);
+      }
+      return OtaActionResult.failure(
+        response.body.isNotEmpty ? response.body : 'HTTP ${response.statusCode}',
+      );
+    } catch (e) {
+      return OtaActionResult.failure(e.toString());
+    }
+  }
+
+  Future<OtaActionResult> updateAdminPin(
+    String ip,
+    int port,
+    String currentPin,
+    String newPin,
+  ) async {
+    return _postOtaAction(
+      ip,
+      port,
+      currentPin,
+      '/admin/pin',
+      body: jsonEncode({'newPin': newPin}),
+    );
+  }
+
+  Future<AdminCommandResult> sendAdminCommand(
+    String ip,
+    int port,
+    String pin,
+    String command, {
+    Map<String, dynamic>? params,
+  }) async {
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/admin/command'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'command': command,
+              if (params != null && params.isNotEmpty) 'params': params,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      Map<String, dynamic>? decoded;
+      try {
+        final raw = jsonDecode(response.body);
+        if (raw is Map) decoded = Map<String, dynamic>.from(raw);
+      } catch (_) {}
+
+      if (response.statusCode == 200) {
+        return AdminCommandResult.success(
+          message: decoded?['message']?.toString(),
+          data: decoded ?? const {},
+        );
+      }
+      return AdminCommandResult.failure(
+        decoded?['error']?.toString() ??
+            (response.body.isNotEmpty
+                ? response.body
+                : 'HTTP ${response.statusCode}'),
+      );
+    } catch (e) {
+      return AdminCommandResult.failure(e.toString());
+    }
+  }
+
   Future<Map<String, dynamic>?> fetchStoreConfig(String ip, int port, String pin) async {
     try {
       final response = await _client
@@ -269,18 +446,25 @@ class KioskClientService {
       final localMap = {for (var p in localProducts) p.barcode: p};
       final remoteMap = {for (var p in remoteProducts) p.barcode: p};
 
-      // Check Local against Remote
+      // Check Local against Remote with field-level timestamp merge
       for (var local in localProducts) {
         final remote = remoteMap[local.barcode];
         if (remote == null) {
           // New in Local -> Push
           toPush.add(local);
-        } else if (local.lastUpdated > remote.lastUpdated) {
-          // Local newer -> Push
-          toPush.add(local);
-        } else if (remote.lastUpdated > local.lastUpdated) {
-          // Remote newer -> Pull
-          toPull.add(remote);
+        } else {
+          final merged = Product.mergeFieldVersions(local, remote);
+          final localHasNewerMeta = local.metaUpdatedAt > remote.metaUpdatedAt;
+          final localHasNewerStock = local.stockUpdatedAt > remote.stockUpdatedAt;
+          final remoteHasNewerMeta = remote.metaUpdatedAt > local.metaUpdatedAt;
+          final remoteHasNewerStock = remote.stockUpdatedAt > local.stockUpdatedAt;
+
+          if (localHasNewerMeta || localHasNewerStock) {
+            toPush.add(merged);
+          }
+          if (remoteHasNewerMeta || remoteHasNewerStock) {
+            toPull.add(merged);
+          }
         }
       }
 
@@ -311,15 +495,31 @@ class KioskClientService {
     }
   }
 
+  Future<Product?> fetchProductFromKiosk(
+    String ip,
+    int port,
+    String pin,
+    String barcode,
+  ) async {
+    final products = await _fetchProductsFromKiosk(ip, port, pin);
+    if (products == null) return null;
+    for (final p in products) {
+      if (p.barcode == barcode && !p.deleted) return p;
+    }
+    return null;
+  }
+
   Future<List<Product>?> _fetchProductsFromKiosk(String ip, int port, String pin) async {
     try {
-      final response = await _client.get(
-        Uri.parse('http://$ip:$port/sync/products?include_deleted=1'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $pin',
-        },
-      );
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/sync/products?include_deleted=1'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $pin',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
@@ -338,31 +538,40 @@ class KioskClientService {
     List<Product> products, {
     bool replace = false,
   }) async {
-    final productsJson = jsonEncode(products.map((p) => p.toJson()).toList());
+    try {
+      final productsJson = jsonEncode(products.map((p) => p.toJson()).toList());
 
-    final response = await _client.post(
-      Uri.parse('http://$ip:$port/sync/products'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $pin',
-        if (replace) 'X-Sync-Mode': 'replace',
-      },
-      body: productsJson,
-    );
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/sync/products'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $pin',
+              if (replace) 'X-Sync-Mode': 'replace',
+            },
+            body: productsJson,
+          )
+          .timeout(const Duration(seconds: 15));
 
-    return response.statusCode == 200;
+      return response.statusCode == 200;
+    } catch (e) {
+      debugPrint('Error pushing products to kiosk: $e');
+      return false;
+    }
   }
 
   Future<bool> uploadPaymentQr(String ip, int port, String pin, String base64Image) async {
     try {
-      final response = await _client.post(
-        Uri.parse('http://$ip:$port/payment_qr'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $pin',
-        },
-        body: jsonEncode({'data': base64Image}),
-      );
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/payment_qr'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $pin',
+            },
+            body: jsonEncode({'data': base64Image}),
+          )
+          .timeout(const Duration(seconds: 20));
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('Error uploading QR to kiosk: $e');
@@ -380,14 +589,16 @@ class KioskClientService {
     final key = provider.trim().toLowerCase();
     if (key.isEmpty) return false;
     try {
-      final response = await _client.post(
-        Uri.parse('http://$ip:$port/payment_qr'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $pin',
-        },
-        body: jsonEncode({'provider': key, 'data': base64Image}),
-      );
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/payment_qr'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $pin',
+            },
+            body: jsonEncode({'provider': key, 'data': base64Image}),
+          )
+          .timeout(const Duration(seconds: 20));
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('Error uploading provider QR to kiosk: $e');
@@ -412,14 +623,16 @@ class KioskClientService {
     }
     if (items.isEmpty) return false;
     try {
-      final response = await _client.post(
-        Uri.parse('http://$ip:$port/payment_qrs'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $pin',
-        },
-        body: jsonEncode({'items': items}),
-      );
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/payment_qrs'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $pin',
+            },
+            body: jsonEncode({'items': items}),
+          )
+          .timeout(const Duration(seconds: 20));
       return response.statusCode == 200;
     } catch (e) {
       debugPrint('Error uploading QRs to kiosk: $e');
@@ -429,12 +642,14 @@ class KioskClientService {
 
   Future<List<Order>?> fetchOrders(String ip, int port, String pin) async {
     try {
-      final response = await _client.get(
-        Uri.parse('http://$ip:$port/orders'),
-        headers: {
-          'Authorization': 'Bearer $pin',
-        },
-      );
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/orders'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
@@ -448,12 +663,14 @@ class KioskClientService {
 
   Future<BackupResult> downloadBackup(String ip, int port, String pin, String savePath) async {
     try {
-      final response = await _client.get(
-        Uri.parse('http://$ip:$port/backup'),
-        headers: {
-          'Authorization': 'Bearer $pin',
-        },
-      );
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/backup'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final file = File(savePath);
@@ -474,14 +691,16 @@ class KioskClientService {
   Future<RestoreResult> restoreBackup(String ip, int port, String pin, File dbFile) async {
     try {
       final bytes = await dbFile.readAsBytes();
-      final response = await _client.post(
-        Uri.parse('http://$ip:$port/restore'),
-        headers: {
-          'Authorization': 'Bearer $pin',
-          'Content-Type': 'application/x-sqlite3',
-        },
-        body: bytes,
-      );
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/restore'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+              'Content-Type': 'application/x-sqlite3',
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 45));
 
       if (response.statusCode == 200) {
         return const RestoreResult.success();
@@ -573,7 +792,8 @@ class KioskClientService {
       }
       await req.sink.close();
 
-      final streamedResp = await responseFuture;
+      final streamedResp =
+          await responseFuture.timeout(const Duration(seconds: 180));
       final body = await streamedResp.stream.bytesToString();
       if (streamedResp.statusCode == 200) {
         return OtaActionResult.success(body);
@@ -615,6 +835,58 @@ class KioskClientService {
       return OtaActionResult.failure(e.toString());
     }
   }
+
+  Future<Map<String, dynamic>?> fetchCloudPairingState(
+    String ip,
+    int port,
+    String pin,
+  ) async {
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('http://$ip:$port/cloud/config'),
+            headers: {'Authorization': 'Bearer $pin'},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      return data is Map ? Map<String, dynamic>.from(data) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> configureCloudPairing({
+    required String ip,
+    required int port,
+    required String pin,
+    required bool enabled,
+    required String baseUrl,
+    required String storeId,
+    String? deviceToken,
+  }) async {
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('http://$ip:$port/cloud/config'),
+            headers: {
+              'Authorization': 'Bearer $pin',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'enabled': enabled,
+              'baseUrl': baseUrl,
+              'storeId': storeId,
+              if (deviceToken != null && deviceToken.isNotEmpty) 'deviceToken': deviceToken,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (e) {
+      debugPrint('Error configuring kiosk cloud pairing: $e');
+      return false;
+    }
+  }
 }
 
 class OtaActionResult {
@@ -626,6 +898,22 @@ class OtaActionResult {
   const OtaActionResult.success([String? message]) : this._(true, message);
 
   const OtaActionResult.failure(String message) : this._(false, message);
+}
+
+class AdminCommandResult {
+  final bool success;
+  final String? message;
+  final Map<String, dynamic> data;
+
+  const AdminCommandResult._(this.success, this.message, this.data);
+
+  const AdminCommandResult.success({
+    String? message,
+    Map<String, dynamic> data = const {},
+  }) : this._(true, message, data);
+
+  const AdminCommandResult.failure(String message)
+      : this._(false, message, const {});
 }
 
 class RestoreResult {

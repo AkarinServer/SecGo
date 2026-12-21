@@ -2,12 +2,13 @@ package com.secgo.supervisor.config
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.UserManager
 import com.secgo.supervisor.protocol.OtaProtocol
 import org.json.JSONObject
 
 class SupervisorConfig(context: Context) {
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = openDeviceProtectedPrefs(context, PREFS_NAME)
 
     var manifestUrl: String
         get() = prefs.getString(KEY_MANIFEST_URL, OtaProtocol.DEFAULT_MANIFEST_URL)
@@ -47,6 +48,26 @@ class SupervisorConfig(context: Context) {
         get() = prefs.getInt(KEY_WATCHDOG_GRACE_SEC, 45).coerceIn(15, 300)
         set(value) = prefs.edit().putInt(KEY_WATCHDOG_GRACE_SEC, value.coerceIn(15, 300)).apply()
 
+    var nightlyBackupEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NIGHTLY_BACKUP_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NIGHTLY_BACKUP_ENABLED, value).apply()
+
+    var nightlyRebootEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NIGHTLY_REBOOT_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NIGHTLY_REBOOT_ENABLED, value).apply()
+
+    var nightlyMaintenanceHour: Int
+        get() = prefs.getInt(KEY_NIGHTLY_MAINT_HOUR, 4).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(KEY_NIGHTLY_MAINT_HOUR, value.coerceIn(0, 23)).apply()
+
+    var lastNightlyBackupDay: Int
+        get() = prefs.getInt(KEY_LAST_NIGHTLY_BACKUP_DAY, 0)
+        set(value) = prefs.edit().putInt(KEY_LAST_NIGHTLY_BACKUP_DAY, value).apply()
+
+    var lastNightlyRebootDay: Int
+        get() = prefs.getInt(KEY_LAST_NIGHTLY_REBOOT_DAY, 0)
+        set(value) = prefs.edit().putInt(KEY_LAST_NIGHTLY_REBOOT_DAY, value).apply()
+
     var maintenancePauseUntilMs: Long
         get() = prefs.getLong(KEY_MAINTENANCE_PAUSE_UNTIL, 0L)
         set(value) = prefs.edit().putLong(KEY_MAINTENANCE_PAUSE_UNTIL, value).apply()
@@ -74,6 +95,34 @@ class SupervisorConfig(context: Context) {
     var lastGoodKioskVersionCode: Long
         get() = prefs.getLong(KEY_LAST_GOOD_KIOSK_VERSION, -1L)
         set(value) = prefs.edit().putLong(KEY_LAST_GOOD_KIOSK_VERSION, value).apply()
+
+    // CloudServer pairing credentials (stored in DE storage so Supervisor can check in before unlock)
+    var cloudEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CLOUD_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_CLOUD_ENABLED, value).apply()
+
+    var cloudBaseUrl: String
+        get() = prefs.getString(KEY_CLOUD_BASE_URL, "")?.trim()?.trimEnd('/') ?: ""
+        set(value) = prefs.edit().putString(KEY_CLOUD_BASE_URL, value.trim().trimEnd('/')).apply()
+
+    var cloudStoreId: String
+        get() = prefs.getString(KEY_CLOUD_STORE_ID, "default")?.trim()?.ifEmpty { "default" } ?: "default"
+        set(value) = prefs.edit().putString(KEY_CLOUD_STORE_ID, value.trim().ifEmpty { "default" }).apply()
+
+    var cloudDeviceId: String
+        get() = prefs.getString(KEY_CLOUD_DEVICE_ID, "")?.trim() ?: ""
+        set(value) = prefs.edit().putString(KEY_CLOUD_DEVICE_ID, value.trim()).apply()
+
+    var cloudDeviceToken: String
+        get() = prefs.getString(KEY_CLOUD_DEVICE_TOKEN, "")?.trim() ?: ""
+        set(value) = prefs.edit().putString(KEY_CLOUD_DEVICE_TOKEN, value.trim()).apply()
+
+    fun isCloudConfigured(): Boolean {
+        return cloudEnabled &&
+            cloudBaseUrl.startsWith("http") &&
+            cloudStoreId.isNotBlank() &&
+            cloudDeviceToken.isNotBlank()
+    }
 
     fun getBadKioskVersions(): Set<Long> = readLongSet(KEY_BAD_KIOSK_VERSIONS)
 
@@ -121,6 +170,30 @@ class SupervisorConfig(context: Context) {
         if (obj.has("watchdogEnabled")) {
             watchdogEnabled = obj.optBoolean("watchdogEnabled", watchdogEnabled)
         }
+        if (obj.has("nightlyBackupEnabled")) {
+            nightlyBackupEnabled = obj.optBoolean("nightlyBackupEnabled", nightlyBackupEnabled)
+        }
+        if (obj.has("nightlyRebootEnabled")) {
+            nightlyRebootEnabled = obj.optBoolean("nightlyRebootEnabled", nightlyRebootEnabled)
+        }
+        if (obj.has("nightlyMaintenanceHour")) {
+            nightlyMaintenanceHour = obj.optInt("nightlyMaintenanceHour", nightlyMaintenanceHour)
+        }
+        if (obj.has("cloudEnabled")) {
+            cloudEnabled = obj.optBoolean("cloudEnabled", cloudEnabled)
+        }
+        if (obj.has("cloudBaseUrl")) {
+            cloudBaseUrl = obj.optString("cloudBaseUrl", cloudBaseUrl)
+        }
+        if (obj.has("cloudStoreId")) {
+            cloudStoreId = obj.optString("cloudStoreId", cloudStoreId)
+        }
+        if (obj.has("cloudDeviceId")) {
+            cloudDeviceId = obj.optString("cloudDeviceId", cloudDeviceId)
+        }
+        if (obj.has("cloudDeviceToken")) {
+            cloudDeviceToken = obj.optString("cloudDeviceToken", cloudDeviceToken)
+        }
     }
 
     fun toJson(): JSONObject {
@@ -134,6 +207,14 @@ class SupervisorConfig(context: Context) {
             .put("updateWindowEndHour", updateWindowEndHour)
             .put("watchdogEnabled", watchdogEnabled)
             .put("watchdogGraceSeconds", watchdogGraceSeconds)
+            .put("nightlyBackupEnabled", nightlyBackupEnabled)
+            .put("nightlyRebootEnabled", nightlyRebootEnabled)
+            .put("nightlyMaintenanceHour", nightlyMaintenanceHour)
+            .put("cloudEnabled", cloudEnabled)
+            .put("cloudBaseUrl", cloudBaseUrl)
+            .put("cloudStoreId", cloudStoreId)
+            .put("cloudDeviceId", cloudDeviceId)
+            .put("hasCloudToken", cloudDeviceToken.isNotBlank())
     }
 
     private fun readLongSet(key: String): Set<Long> {
@@ -146,6 +227,31 @@ class SupervisorConfig(context: Context) {
     }
 
     companion object {
+        fun deviceProtectedContext(context: Context): Context {
+            val app = context.applicationContext
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                app.createDeviceProtectedStorageContext()
+            } else {
+                app
+            }
+        }
+
+        fun openDeviceProtectedPrefs(context: Context, name: String): SharedPreferences {
+            val app = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val deContext = app.createDeviceProtectedStorageContext()
+                val um = app.getSystemService(Context.USER_SERVICE) as? UserManager
+                if (um == null || um.isUserUnlocked) {
+                    try {
+                        deContext.moveSharedPreferencesFrom(app, name)
+                    } catch (_: Exception) {
+                    }
+                }
+                return deContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+            }
+            return app.getSharedPreferences(name, Context.MODE_PRIVATE)
+        }
+
         private const val PREFS_NAME = "secgo_supervisor_config"
         private const val KEY_MANIFEST_URL = "manifest_url"
         private const val KEY_MIRROR_PREFIX = "mirror_prefix"
@@ -156,6 +262,11 @@ class SupervisorConfig(context: Context) {
         private const val KEY_WINDOW_END_HOUR = "window_end_hour"
         private const val KEY_WATCHDOG_ENABLED = "watchdog_enabled"
         private const val KEY_WATCHDOG_GRACE_SEC = "watchdog_grace_sec"
+        private const val KEY_NIGHTLY_BACKUP_ENABLED = "nightly_backup_enabled"
+        private const val KEY_NIGHTLY_REBOOT_ENABLED = "nightly_reboot_enabled"
+        private const val KEY_NIGHTLY_MAINT_HOUR = "nightly_maint_hour"
+        private const val KEY_LAST_NIGHTLY_BACKUP_DAY = "last_nightly_backup_day"
+        private const val KEY_LAST_NIGHTLY_REBOOT_DAY = "last_nightly_reboot_day"
         private const val KEY_MAINTENANCE_PAUSE_UNTIL = "maintenance_pause_until"
         private const val KEY_LAST_CHECK_MS = "last_check_ms"
         private const val KEY_LAST_ERROR = "last_error"
@@ -165,5 +276,10 @@ class SupervisorConfig(context: Context) {
         private const val KEY_LAST_GOOD_KIOSK_VERSION = "last_good_kiosk_version"
         private const val KEY_BAD_KIOSK_VERSIONS = "bad_kiosk_versions"
         private const val KEY_BAD_SUPERVISOR_VERSIONS = "bad_supervisor_versions"
+        private const val KEY_CLOUD_ENABLED = "cloud_enabled"
+        private const val KEY_CLOUD_BASE_URL = "cloud_base_url"
+        private const val KEY_CLOUD_STORE_ID = "cloud_store_id"
+        private const val KEY_CLOUD_DEVICE_ID = "cloud_device_id"
+        private const val KEY_CLOUD_DEVICE_TOKEN = "cloud_device_token"
     }
 }

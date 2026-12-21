@@ -1,19 +1,34 @@
-import 'dart:convert';
 import 'dart:async';
-import 'package:material_ui/material_ui.dart';
-import 'package:kiosk/services/server/kiosk_server.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/l10n/app_localizations.dart';
 import 'package:kiosk/screens/pin_input_dialog.dart';
-
 import 'package:kiosk/services/android_launcher_service.dart';
 import 'package:kiosk/services/android_network_service.dart';
+import 'package:kiosk/services/android_notification_listener_service.dart';
 import 'package:kiosk/services/ota_supervisor_service.dart';
-import 'package:kiosk/services/settings_service.dart';
 import 'package:kiosk/services/restore_notifier.dart';
+import 'package:kiosk/services/server/kiosk_server.dart';
+import 'package:kiosk/services/settings_service.dart';
+import 'package:kiosk/theme/kiosk_theme.dart';
+import 'package:kiosk/widgets/kiosk_widgets.dart';
+import 'package:kiosk/widgets/screen_saver.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
+/// Streamlined Kiosk Local Maintenance & Pairing Console.
+///
+/// Full store, display, PIN, catalog, QR, backup, and OTA configuration is
+/// managed remotely via Manager App (and future Web Console) over Kiosk API.
+/// This local panel keeps only on-device essentials:
+/// - Pairing QR & LAN endpoint
+/// - On-device network / hotspot / mobile data toggles
+/// - Android Notification Listener permission jump
+/// - Read-only health readout & emergency exit to Android Launcher
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -21,46 +36,47 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   final KioskServerService _serverService = KioskServerService.instance;
-  final TextEditingController _pinController = TextEditingController();
-  final SettingsService _settingsService = SettingsService(); // Add SettingsService
+  final SettingsService _settingsService = SettingsService();
   final AndroidLauncherService _launcherService = AndroidLauncherService();
   final AndroidNetworkService _networkService = AndroidNetworkService();
+  final AndroidNotificationListenerService _notificationListenerService =
+      AndroidNotificationListenerService();
+
   bool _isServerRunning = false;
   bool _isLoading = false;
   bool _showRestoreComplete = false;
   String? _qrData;
   String? _deviceId;
-  String? _homeAppPackage;
-  String? _homeAppLabel;
+
   bool _hotspotEnabled = false;
   bool _mobileDataEnabled = false;
   String? _hotspotSsid;
   String? _hotspotPassword;
   String? _hotspotMode;
   bool _networkBusy = false;
+
+  int? _skuCount;
+  int? _todayPaidOrderCount;
+  bool _notificationAccessEnabled = false;
+
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _networkDebounce;
 
   @override
   void initState() {
     super.initState();
+    ScreenSaverController.pause();
     WidgetsBinding.instance.addObserver(this);
     _serverService.onRestoreComplete = _onRestoreComplete;
-    _homeAppPackage = _settingsService.getHomeAppPackage();
-    _homeAppLabel = _settingsService.getHomeAppLabel();
-    // Pre-fill PIN if available
-    final savedPin = _settingsService.getPin();
-    if (savedPin != null) {
-      _pinController.text = savedPin;
-      // Auto-start server if PIN is available
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _startServer();
-      });
-    }
+    SettingsService.configVersion.addListener(_onConfigChanged);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startServer();
       _loadNetworkState();
+      _loadDiagnostics();
       OtaSupervisorService.instance.requestStatus();
     });
 
@@ -71,16 +87,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   @override
   void dispose() {
+    ScreenSaverController.resume();
     _networkDebounce?.cancel();
     _connectivitySub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    SettingsService.configVersion.removeListener(_onConfigChanged);
     if (_serverService.onRestoreComplete == _onRestoreComplete) {
       _serverService.onRestoreComplete = null;
     }
     if (!_settingsService.isBackgroundServerEnabled()) {
       _serverService.stopServer();
     }
-    _pinController.dispose();
     super.dispose();
   }
 
@@ -88,125 +105,49 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _onNetworkChanged();
+      _loadDiagnostics();
     }
+  }
+
+  void _onConfigChanged() {
+    if (!mounted) return;
+    _updateQrData();
+    setState(() {});
+  }
+
+  void _showToast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _loadDiagnostics() async {
+    try {
+      final sku = await DatabaseHelper.instance.getProductCount();
+      final orders = await DatabaseHelper.instance.getTodayPaidOrderCount();
+      final notifOk = Platform.isAndroid
+          ? await _notificationListenerService.isEnabled()
+          : false;
+      if (!mounted) return;
+      setState(() {
+        _skuCount = sku;
+        _todayPaidOrderCount = orders;
+        _notificationAccessEnabled = notifOk;
+      });
+    } catch (_) {}
   }
 
   Future<bool> _confirmPin() async {
-    final expected = _settingsService.getPin() ?? _pinController.text.trim();
+    final expected = _settingsService.getPin();
+    if (expected == null || expected.isEmpty) return true;
     final ok = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
+      barrierColor: const Color(0x9E09090B),
       builder: (context) => PinInputDialog(expectedPin: expected),
     );
     return ok ?? false;
-  }
-
-  Future<void> _pickHomeApp() async {
-    final l10n = AppLocalizations.of(context)!;
-    final apps = await _launcherService.listLaunchableApps();
-    apps.sort((a, b) {
-      final al = (a['label'] ?? a['packageName'] ?? '').toLowerCase();
-      final bl = (b['label'] ?? b['packageName'] ?? '').toLowerCase();
-      return al.compareTo(bl);
-    });
-
-    if (!mounted) return;
-    final result = await showDialog<Map<String, String>?>(
-      context: context,
-      builder: (context) {
-        var query = '';
-        final searchController = TextEditingController();
-        return StatefulBuilder(
-          builder: (context, setState) {
-            final filtered = query.isEmpty
-                ? apps
-                : apps.where((e) {
-                    final label = (e['label'] ?? '').toLowerCase();
-                    final pkg = (e['packageName'] ?? '').toLowerCase();
-                    final q = query.toLowerCase();
-                    return label.contains(q) || pkg.contains(q);
-                  }).toList();
-
-            return AlertDialog(
-              title: Text(l10n.homeAppTitle),
-              content: SizedBox(
-                width: 520,
-                height: 520,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: searchController,
-                      decoration: InputDecoration(
-                        hintText: l10n.searchApps,
-                        prefixIcon: const Icon(Icons.search),
-                      ),
-                      onChanged: (v) => setState(() => query = v.trim()),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? Center(child: Text(l10n.noAppsFound))
-                          : ListView.builder(
-                              itemCount: filtered.length + 1,
-                              itemBuilder: (context, index) {
-                                if (index == 0) {
-                                  final selected = _homeAppPackage == null;
-                                  return ListTile(
-                                    leading: const Icon(Icons.home_outlined),
-                                    title: Text(l10n.launcherDefault),
-                                    trailing: selected ? const Icon(Icons.check) : null,
-                                    onTap: () => Navigator.pop(context, {'packageName': '', 'label': ''}),
-                                  );
-                                }
-                                final app = filtered[index - 1];
-                                final pkg = app['packageName'] ?? '';
-                                final label = app['label'] ?? pkg;
-                                final selected = _homeAppPackage == pkg;
-                                return ListTile(
-                                  title: Text(label),
-                                  subtitle: Text(pkg),
-                                  trailing: selected ? const Icon(Icons.check) : null,
-                                  onTap: () => Navigator.pop(context, {'packageName': pkg, 'label': label}),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, null),
-                  child: Text(l10n.cancel),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (!mounted) return;
-    if (result == null) return;
-    final pkg = (result['packageName'] ?? '').trim();
-    final label = (result['label'] ?? '').trim();
-    if (pkg.isEmpty) {
-      await _settingsService.clearHomeAppSelection();
-      if (!mounted) return;
-      setState(() {
-        _homeAppPackage = null;
-        _homeAppLabel = null;
-      });
-      return;
-    }
-    await _settingsService.setHomeAppPackage(pkg);
-    await _settingsService.setHomeAppLabel(label.isEmpty ? pkg : label);
-    if (!mounted) return;
-    setState(() {
-      _homeAppPackage = pkg;
-      _homeAppLabel = label.isEmpty ? pkg : label;
-    });
   }
 
   Future<void> _openLauncher() async {
@@ -225,9 +166,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (pkg != null && pkg.isNotEmpty) {
       launched = await _launcherService.openApp(pkg);
       if (!launched && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.homeAppOpenFailed(pkg))),
-        );
+        _showToast(l10n.homeAppOpenFailed(pkg));
       }
     }
     if (!launched) {
@@ -236,31 +175,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
     if (!mounted) return;
     Navigator.pop(context, 'reset');
-  }
-
-  Widget _buildLauncherSection() {
-    final l10n = AppLocalizations.of(context)!;
-    final target = _homeAppLabel ?? _homeAppPackage ?? l10n.launcherDefault;
-    return Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.home_outlined),
-            title: Text(l10n.openLauncher),
-            subtitle: Text(l10n.launcherTarget(target)),
-            onTap: _openLauncher,
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.apps_outlined),
-            title: Text(l10n.homeAppTitle),
-            subtitle: Text(_homeAppLabel ?? _homeAppPackage ?? l10n.homeAppNotSet),
-            onTap: _pickHomeApp,
-          ),
-        ],
-      ),
-    );
   }
 
   void _onRestoreComplete() {
@@ -272,6 +186,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (!mounted) return;
     RestoreNotifier.instance.notifyRestored();
     setState(() => _showRestoreComplete = true);
+    await _loadDiagnostics();
     await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
     setState(() => _showRestoreComplete = false);
@@ -289,8 +204,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _hotspotPassword = hotspotInfo.password;
         _mobileDataEnabled = mobile;
       });
-    } catch (_) {
-    }
+    } catch (_) {}
   }
 
   void _onNetworkChanged() {
@@ -304,7 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   void _updateQrData() {
     final ip = _serverService.ipAddress;
-    final pin = _pinController.text;
+    final pin = _settingsService.getPin() ?? '';
     if (ip == null || pin.length < 4) {
       _qrData = null;
       return;
@@ -339,8 +253,34 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       return;
     }
 
-    if (_pinController.text.length >= 4) {
-      await _startServer(silent: true);
+    await _startServer(silent: true);
+  }
+
+  Future<void> _startServer({bool silent = false}) async {
+    final l10n = AppLocalizations.of(context)!;
+    if (_isLoading) return;
+    final pin = _settingsService.getPin() ?? '';
+    if (pin.length < 4) {
+      if (!silent) _showToast(l10n.pinLength);
+      return;
+    }
+
+    if (!silent) {
+      setState(() => _isLoading = true);
+    }
+
+    _deviceId ??= await _settingsService.getOrCreateDeviceId();
+    await _serverService.startServer(pin, deviceId: _deviceId);
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        _isServerRunning = _serverService.ipAddress != null;
+        _updateQrData();
+      });
+      if (!silent && _serverService.ipAddress == null) {
+        _showToast(l10n.serverNoIp);
+      }
     }
   }
 
@@ -352,17 +292,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         final ok = await _networkService.setHotspotEnabled(enabled);
         if (!ok) {
           await _networkService.openHotspotSettings();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.hotspotChangeInSystemSettings)),
-            );
-          }
+          _showToast(l10n.hotspotChangeInSystemSettings);
         }
       } catch (_) {
         try {
           await _networkService.openHotspotSettings();
-        } catch (_) {
-        }
+        } catch (_) {}
       } finally {
         await _loadNetworkState();
         await _refreshServerStatus();
@@ -375,11 +310,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       if (!status.isGranted) {
         final next = await Permission.location.request();
         if (!next.isGranted) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.locationPermissionRequired)),
-            );
-          }
+          _showToast(l10n.locationPermissionRequired);
           return;
         }
       }
@@ -392,34 +323,21 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         final message = (err['message'] ?? '').toString();
         if (message == 'location_disabled') {
           await _networkService.openLocationSettings();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.locationServiceRequired)),
-            );
-          }
+          _showToast(l10n.locationServiceRequired);
           return;
         }
         await _networkService.openHotspotSettings();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                message.isEmpty ? l10n.networkToggleFailed : l10n.hotspotFailedWithReason(message),
-              ),
-            ),
-          );
-        }
+        _showToast(
+          message.isEmpty
+              ? l10n.networkToggleFailed
+              : l10n.hotspotFailedWithReason(message),
+        );
       }
     } catch (_) {
       try {
         await _networkService.openHotspotSettings();
-      } catch (_) {
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.networkToggleFailed)),
-        );
-      }
+      } catch (_) {}
+      _showToast(l10n.networkToggleFailed);
     } finally {
       await _loadNetworkState();
       await _refreshServerStatus();
@@ -434,22 +352,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       final ok = await _networkService.setMobileDataEnabled(enabled);
       if (!ok) {
         await _networkService.openInternetSettings();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.networkToggleFailed)),
-          );
-        }
+        _showToast(l10n.networkToggleFailed);
       }
     } catch (_) {
       try {
         await _networkService.openInternetSettings();
-      } catch (_) {
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.networkToggleFailed)),
-        );
-      }
+      } catch (_) {}
+      _showToast(l10n.networkToggleFailed);
     } finally {
       await _loadNetworkState();
       await _refreshServerStatus();
@@ -457,673 +366,565 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
-  Future<void> _openOtaConfigDialog(Map<String, dynamic>? currentStatus) async {
-    final cfg = (currentStatus?['config'] is Map)
-        ? Map<String, dynamic>.from(currentStatus!['config'] as Map)
-        : <String, dynamic>{};
+  @override
+  Widget build(BuildContext context) {
+    final k = KioskColors.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final kioskId = _settingsService.getKioskId();
 
-    final manifestController = TextEditingController(
-      text: (cfg['manifestUrl'] ??
-              'https://github.com/AkarinServer/SecGo/releases/latest/download/ota-manifest.json')
-          .toString(),
-    );
-    final mirrorController = TextEditingController(
-      text: (cfg['mirrorPrefix'] ?? '').toString(),
-    );
-    var autoAppUpdate = cfg['autoAppUpdateEnabled'] as bool? ?? true;
-    var autoSystemDownload = cfg['autoSystemDownloadEnabled'] as bool? ?? true;
-    var watchdogEnabled = cfg['watchdogEnabled'] as bool? ?? true;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: const Text('OTA 源与守护配置'),
-              content: SizedBox(
-                width: 520,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: manifestController,
-                        decoration: const InputDecoration(
-                          labelText: 'Manifest URL',
-                          hintText: 'https://.../ota-manifest.json',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: mirrorController,
-                        decoration: const InputDecoration(
-                          labelText: 'GitHub 镜像加速前缀（可选）',
-                          hintText: '例如：https://ghproxy.example.com',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('应用全自动静默 OTA'),
-                        subtitle: const Text('空闲无结账时自动升级 Kiosk 与 Supervisor'),
-                        value: autoAppUpdate,
-                        onChanged: (v) => setDialogState(() => autoAppUpdate = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('系统 OTA 后台静默下载（半自动安装）'),
-                        subtitle: const Text('仅下载并校验签名，绝不自动重启刷机'),
-                        value: autoSystemDownload,
-                        onChanged: (v) => setDialogState(() => autoSystemDownload = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('双应用互相拉起守护（Watchdog）'),
-                        subtitle: const Text('异常闪退后自动重新拉起 Kiosk'),
-                        value: watchdogEnabled,
-                        onChanged: (v) => setDialogState(() => watchdogEnabled = v),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消'),
-                ),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('保存'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (saved != true || !mounted) return;
-    await OtaSupervisorService.instance.updateConfig({
-      'manifestUrl': manifestController.text.trim(),
-      'mirrorPrefix': mirrorController.text.trim(),
-      'autoAppUpdateEnabled': autoAppUpdate,
-      'autoSystemDownloadEnabled': autoSystemDownload,
-      'watchdogEnabled': watchdogEnabled,
-    });
-    await OtaSupervisorService.instance.requestStatus();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('OTA 配置已同步到 Supervisor')),
-      );
-    }
-  }
-
-  Future<void> _confirmSystemOtaInstall(Map<String, dynamic> sysOta) async {
-    final ok = await _confirmPin();
-    if (!ok || !mounted) return;
-
-    final targetVer = (sysOta['stagedRomVersion'] ?? '-').toString();
-    final notes = (sysOta['releaseNotes'] ?? '').toString();
-    final isCharging = sysOta['isCharging'] == true;
-    final batteryPct = sysOta['batteryPercent'] ?? -1;
-
-    final proceed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('确认安装系统更新（半自动 OTA）'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Scaffold(
+      backgroundColor: k.panel,
+      body: SafeArea(
+        child: Stack(
           children: [
-            Text('目标固件版本：$targetVer'),
-            Text('当前电源状态：${isCharging ? "已接通电源" : "未接电源"}（电量：$batteryPct%）'),
-            if (notes.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text('更新说明：\n$notes'),
-            ],
-            const SizedBox(height: 12),
-            const Text(
-              '注意：设备将立即备份本地数据库并重启进入 Recovery 执行系统更新，请确认已停止收银且电源连接稳定。',
-              style: TextStyle(color: Colors.red),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('暂不升级'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('确认重启升级'),
-          ),
-        ],
-      ),
-    );
-
-    if (proceed != true || !mounted) return;
-    final sent = await OtaSupervisorService.instance.confirmSystemOta();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(sent ? '已下发系统升级指令，准备重启进入 Recovery…' : '下发系统升级失败，请检查 Supervisor 状态'),
-        ),
-      );
-    }
-  }
-
-  Widget _buildOtaSection() {
-    return ValueListenableBuilder<bool>(
-      valueListenable: OtaSupervisorService.instance.supervisorInstalledNotifier,
-      builder: (context, installed, _) {
-        return ValueListenableBuilder<Map<String, dynamic>?>(
-          valueListenable: OtaSupervisorService.instance.statusNotifier,
-          builder: (context, status, _) {
-            final sysOta = (status?['systemOta'] is Map)
-                ? Map<String, dynamic>.from(status!['systemOta'] as Map)
-                : <String, dynamic>{};
-            final sysState = (sysOta['state'] ?? 'idle').toString();
-            final appState = (status?['appOtaState'] ?? 'idle').toString();
-            final appDetail = (status?['appOtaDetail'] ?? '').toString();
-            final hasSilent = status?['hasSilentInstallPrivilege'] == true;
-            final hasRecovery = status?['hasRecoveryPrivilege'] == true;
-            final supVer = status != null
-                ? '${status['supervisorVersionName'] ?? '-'} (${status['supervisorVersionCode'] ?? '-'})'
-                : '-';
-            final kioskVer = status != null
-                ? '${status['kioskVersionName'] ?? '-'} (${status['kioskVersionCode'] ?? '-'})'
-                : '-';
-            final lastError = status?['lastError']?.toString();
-
-            return Card(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: Icon(
-                      installed ? Icons.system_update_alt : Icons.warning_amber_outlined,
-                      color: installed ? Colors.blue : Colors.orange,
-                    ),
-                    title: const Text('OTA 升级与双端守护'),
-                    subtitle: Text(
-                      !installed
-                          ? '未安装 SecGoSupervisor（请刷入含 priv-app 的定制固件或手动安装）'
-                          : 'Kiosk: $kioskVer | Supervisor: $supVer\n'
-                              '权限：静默安装=${hasSilent ? "已授权" : "未授权"}，系统Recovery=${hasRecovery ? "已授权" : "未授权"}\n'
-                              '应用OTA：$appState${appDetail.isNotEmpty ? "（$appDetail）" : ""}'
-                              '${lastError != null && lastError.isNotEmpty ? "\n最近错误：$lastError" : ""}',
-                    ),
+            Column(
+              children: [
+                // 58dp Architectural Top Bar
+                Container(
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: k.bg,
+                    border: Border(bottom: BorderSide(color: k.ruleHard)),
                   ),
-                  if (installed) ...[
-                    const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              await OtaSupervisorService.instance.checkNow();
-                              if (mounted) {
-                                messenger.showSnackBar(
-                                  const SnackBar(content: Text('已通知 Supervisor 检查更新')),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('立即检查'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => _openOtaConfigDialog(status),
-                            icon: const Icon(Icons.tune, size: 18),
-                            label: const Text('OTA 配置'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await OtaSupervisorService.instance.wakeSupervisor();
-                              await OtaSupervisorService.instance.requestStatus();
-                            },
-                            icon: const Icon(Icons.shield_outlined, size: 18),
-                            label: const Text('唤醒守护'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: Icon(
-                        sysState == 'ready_for_install'
-                            ? Icons.system_security_update_good
-                            : Icons.memory_outlined,
-                        color: sysState == 'ready_for_install' ? Colors.green : null,
-                      ),
-                      title: const Text('系统固件半自动 OTA'),
-                      subtitle: Text(
-                        '当前版本：${sysOta['currentRomVersion'] ?? '-'}\n'
-                        '状态：$sysState'
-                        '${sysState == 'downloading' ? " (${sysOta['downloadProgressPercent'] ?? 0}%)" : ""}'
-                        '${(sysOta['stagedRomVersion'] ?? '').toString().isNotEmpty ? "\n待安装版本：${sysOta['stagedRomVersion']}" : ""}'
-                        '${sysOta['lastError'] != null ? "\n错误：${sysOta['lastError']}" : ""}',
-                      ),
-                    ),
-                    if (sysState == 'ready_for_install')
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Row(
+                    children: [
+                      KioskHardwareButton(
+                        onTap: () => Navigator.pop(context),
+                        height: 58,
+                        borderRadius: 0,
+                        invertOnPress: true,
+                        backgroundColor: k.card,
+                        customBorder: Border(
+                          right: BorderSide(color: k.ruleHard),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            TextButton(
-                              onPressed: () => OtaSupervisorService.instance.cancelSystemOta(),
-                              child: const Text('取消暂存包'),
-                            ),
+                            Icon(Icons.arrow_back_rounded, size: 18, color: k.ink),
                             const SizedBox(width: 8),
-                            ElevatedButton.icon(
-                              onPressed: () => _confirmSystemOtaInstall(sysOta),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green,
-                                foregroundColor: Colors.white,
+                            Text(
+                              '返回收银台',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: k.ink,
                               ),
-                              icon: const Icon(Icons.restart_alt),
-                              label: const Text('确认重启升级系统'),
                             ),
                           ],
                         ),
                       ),
-                  ],
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
+                      const Spacer(),
+                      const KioskBrandLogo(size: 22),
+                      const SizedBox(width: 10),
+                      Text(
+                        '终端配对与本机维护',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: k.ink,
+                        ),
+                      ),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 20),
+                        child: Text(
+                          'UNIT $kioskId',
+                          style: KioskTheme.mono(
+                            fontSize: 12,
+                            color: k.ink3,
+                            letterSpacing: 1.8,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
 
-  Future<void> _editStoreProfileDialog() async {
-    final nameCtrl = TextEditingController(text: _settingsService.getStoreName());
-    final idCtrl = TextEditingController(text: _settingsService.getKioskId());
-    final welcomeCtrl = TextEditingController(text: _settingsService.getWelcomeMessage());
-    final bagPriceCtrl = TextEditingController(
-      text: _settingsService.getBagPrice().toStringAsFixed(2),
-    );
-    final idleCtrl = TextEditingController(
-      text: _settingsService.getIdleTimeoutMinutes().toString(),
-    );
+                // Slim 2-Column Body
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth >= 740;
+                      final pairingCard = _buildPairingCard(k, l10n);
+                      final localControls = _buildLocalControls(k, l10n);
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('门店与收银台信息'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: '门店名称'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: idCtrl,
-                  decoration: const InputDecoration(labelText: '终端编号（如 0001）'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: welcomeCtrl,
-                  decoration: const InputDecoration(labelText: '屏保欢迎语'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: bagPriceCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: '购物袋单价（元）'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: idleCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '屏保与购物车闲置清空时长（分钟）'),
+                      if (isWide) {
+                        return SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(width: 360, child: pairingCard),
+                              const SizedBox(width: 18),
+                              Expanded(child: localControls),
+                            ],
+                          ),
+                        );
+                      }
+
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            pairingCard,
+                            const SizedBox(height: 16),
+                            localControls,
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
 
-    if (ok != true || !mounted) return;
-    await _settingsService.applyStoreConfig({
-      'storeName': nameCtrl.text.trim(),
-      'kioskId': idCtrl.text.trim(),
-      'welcomeMessage': welcomeCtrl.text.trim(),
-      'bagPrice': double.tryParse(bagPriceCtrl.text.trim()) ?? _settingsService.getBagPrice(),
-      'idleTimeoutMinutes':
-          int.tryParse(idleCtrl.text.trim()) ?? _settingsService.getIdleTimeoutMinutes(),
-    });
-    if (mounted) setState(() {});
-  }
-
-  Widget _buildStoreCheckoutSection() {
-    final scanMode = _settingsService.getScanMode();
-    final voiceEnabled = _settingsService.isVoiceEnabled();
-    final bagEnabled = _settingsService.isBagEnabled();
-    final bgServer = _settingsService.isBackgroundServerEnabled();
-
-    return Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.storefront_outlined),
-            title: const Text('门店与收银台设置'),
-            subtitle: Text(
-              '${_settingsService.getStoreName()} · 编号 ${_settingsService.getKioskId()} · 屏保 ${_settingsService.getIdleTimeoutMinutes()} 分钟',
-            ),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: _editStoreProfileDialog,
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('扫码输入方式', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(
-                      value: KioskScanMode.usbHid,
-                      icon: Icon(Icons.barcode_reader),
-                      label: Text('USB扫码枪'),
+            if (_showRestoreComplete)
+              Positioned.fill(
+                child: Container(
+                  color: const Color(0xCC09090B),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 400,
+                    padding: const EdgeInsets.all(28),
+                    decoration: BoxDecoration(
+                      color: k.card,
+                      borderRadius: BorderRadius.circular(KioskTheme.rLg),
+                      border: Border.all(color: k.ok, width: 2),
                     ),
-                    ButtonSegment(
-                      value: KioskScanMode.camera,
-                      icon: Icon(Icons.camera_alt_outlined),
-                      label: Text('摄像头'),
-                    ),
-                    ButtonSegment(
-                      value: KioskScanMode.manualOnly,
-                      icon: Icon(Icons.touch_app_outlined),
-                      label: Text('仅触屏'),
-                    ),
-                  ],
-                  selected: {scanMode},
-                  onSelectionChanged: (v) async {
-                    await _settingsService.setScanMode(v.first);
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            value: voiceEnabled,
-            title: const Text('扫码提示音与语音播报'),
-            subtitle: const Text('扫码“滴”声、结算金额与收款成功播报'),
-            onChanged: (v) async {
-              await _settingsService.setVoiceEnabled(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            value: bagEnabled,
-            title: const Text('显示购物袋一键加购'),
-            subtitle: Text('当前单价 ¥${_settingsService.getBagPrice().toStringAsFixed(2)}'),
-            onChanged: (v) async {
-              await _settingsService.setBagEnabled(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            value: bgServer,
-            title: const Text('后台常驻同步服务'),
-            subtitle: const Text('退出设置页后仍保持局域网发现与 Manager 连接'),
-            onChanged: (v) async {
-              await _settingsService.setBackgroundServerEnabled(v);
-              if (v) {
-                await _startServer(silent: true);
-              }
-              if (mounted) setState(() {});
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNetworkSection() {
-    final l10n = AppLocalizations.of(context)!;
-    final hotspotSubtitle = _hotspotMode == 'system'
-        ? (_hotspotSsid != null
-            ? '${l10n.hotspotEnabledInSystemSettings}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
-            : '${l10n.hotspotEnabledInSystemSettings}\n${l10n.hotspotChangeInSystemSettings}')
-        : (_hotspotEnabled && _hotspotSsid != null
-            ? '${l10n.hotspotHint}\n${l10n.ssidLabel}: ${_hotspotSsid ?? '-'}\n${l10n.passwordLabel}: ${_hotspotPassword ?? '-'}'
-            : l10n.hotspotHint);
-    return Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.wifi_tethering_outlined),
-            title: Text(l10n.networkSettings),
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            value: _hotspotEnabled,
-            onChanged: _networkBusy ? null : _setHotspot,
-            title: Text(l10n.hotspot),
-            subtitle: Text(hotspotSubtitle),
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            value: _mobileDataEnabled,
-            onChanged: _networkBusy ? null : _setMobileData,
-            title: Text(l10n.mobileData),
-            subtitle: Text(l10n.mobileDataHint),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _startServer({bool silent = false}) async {
-    final l10n = AppLocalizations.of(context)!;
-    if (_isLoading) return;
-    if (_pinController.text.length < 4) {
-      if (!silent) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.pinLength)),
-        );
-      }
-      return;
-    }
-
-    if (!silent) {
-      setState(() {
-        _isLoading = true;
-      });
-    }
-
-    _deviceId ??= await _settingsService.getOrCreateDeviceId();
-    await _serverService.startServer(_pinController.text, deviceId: _deviceId);
-    
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-        _isServerRunning = _serverService.ipAddress != null;
-        _updateQrData();
-      });
-      if (!silent && _serverService.ipAddress == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.serverNoIp)),
-        );
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.kioskSettings)),
-      body: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Center(
-              child: _isLoading 
-                ? const CircularProgressIndicator() 
-                : _isServerRunning
-                  ? SingleChildScrollView(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                        Text(
-                          l10n.kioskReadyToSync,
-                          style: TextStyle(fontSize: 24, color: Colors.green),
-                        ),
-                        const SizedBox(height: 20),
-                        if (_qrData != null)
-                          Container(
-                            color: Colors.white,
-                            padding: const EdgeInsets.all(16),
-                            child: QrImageView(
-                              data: _qrData!,
-                              size: 250,
-                            ),
-                          ),
-                        const SizedBox(height: 20),
-                        Text(
-                          l10n.ipAddressLabel(
-                            _serverService.ipAddress ?? '-',
-                            _serverService.port,
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _buildStoreCheckoutSection(),
-                              const SizedBox(height: 16),
-                              _buildLauncherSection(),
-                              const SizedBox(height: 16),
-                              _buildNetworkSection(),
-                              const SizedBox(height: 16),
-                              _buildOtaSection(),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: () {
-                            // Restart server logic or close page
-                            Navigator.pop(context);
-                          },
-                          child: Text(l10n.close),
-                        ),
-                        ],
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                        const Icon(Icons.error_outline, size: 60, color: Colors.red),
-                        const SizedBox(height: 20),
-                        Text(
-                          l10n.serverStartFailedTitle,
-                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          l10n.serverStartFailedMessage,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 24),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 520),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _buildStoreCheckoutSection(),
-                              const SizedBox(height: 16),
-                              _buildLauncherSection(),
-                              const SizedBox(height: 16),
-                              _buildNetworkSection(),
-                              const SizedBox(height: 16),
-                              _buildOtaSection(),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: _startServer,
-                          child: Text(l10n.retry),
-                        ),
-                        ],
-                      ),
-                    ),
-            ),
-          ),
-          if (_showRestoreComplete)
-            Positioned.fill(
-              child: Container(
-                color: Colors.black.withValues(alpha: 0.65),
-                child: Center(
-                  child: AnimatedScale(
-                    scale: _showRestoreComplete ? 1 : 0.9,
-                    duration: const Duration(milliseconds: 300),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.check_circle, color: Colors.green, size: 96),
-                        const SizedBox(height: 16),
+                        Icon(Icons.check_circle_outline, color: k.ok, size: 64),
+                        const SizedBox(height: 14),
                         Text(
                           l10n.restoreComplete,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: k.ink,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         Text(
                           l10n.returningHome,
-                          style: const TextStyle(color: Colors.white70, fontSize: 16),
+                          style: TextStyle(fontSize: 14, color: k.ink2),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _framedCard(KioskColors k, {required Widget child, Color? border}) {
+    return Container(
+      decoration: BoxDecoration(
+        color: k.card,
+        borderRadius: BorderRadius.circular(KioskTheme.rLg),
+        border: Border.all(color: border ?? k.lineStrong),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
+  Widget _buildPairingCard(KioskColors k, AppLocalizations l10n) {
+    return _framedCard(
+      k,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'PAIRING QR',
+                  style: KioskTheme.mono(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: k.ink3,
+                    letterSpacing: 1.8,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _isServerRunning ? k.okTint : k.errTint,
+                    borderRadius: BorderRadius.circular(KioskTheme.rSm),
+                  ),
+                  child: Text(
+                    _isServerRunning ? '● API 服务就绪' : '● 未获取到 IP',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _isServerRunning ? k.ok : k.err,
+                    ),
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 18),
+            Center(
+              child: _isLoading
+                  ? const SizedBox(
+                      height: 204,
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : _isServerRunning && _qrData != null
+                      ? Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            border: Border.all(color: k.line),
+                          ),
+                          child: QrImageView(
+                            data: _qrData!,
+                            size: 192,
+                            backgroundColor: Colors.white,
+                          ),
+                        )
+                      : Container(
+                          height: 192,
+                          width: double.infinity,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: k.panel,
+                            borderRadius: BorderRadius.circular(KioskTheme.rMd),
+                            border: Border.all(color: k.line),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.wifi_off_rounded, size: 36, color: k.err),
+                              const SizedBox(height: 8),
+                              Text(
+                                l10n.serverStartFailedTitle,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: k.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              KioskBrandCta(
+                                onTap: _startServer,
+                                height: 36,
+                                borderRadius: KioskTheme.rMd,
+                                padding: const EdgeInsets.symmetric(horizontal: 18),
+                                child: Center(
+                                  child: Text(
+                                    l10n.retry,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _serverService.ipAddress != null
+                  ? '${_serverService.ipAddress}:${_serverService.port}'
+                  : '无有效局域网地址',
+              textAlign: TextAlign.center,
+              style: KioskTheme.mono(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: k.ink,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '使用手机端 Manager App 扫码配对',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: k.ink2),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: k.brandTint,
+                borderRadius: BorderRadius.circular(KioskTheme.rMd),
+                border: Border.all(color: k.brandBorder),
+              ),
+              child: Text(
+                '门店名称、主题外观、商品改价、收款码、修改 PIN 与 OTA 升级均已迁至 Manager App 统一远程管理。',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  fontWeight: FontWeight.w600,
+                  color: k.ink2,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalControls(KioskColors k, AppLocalizations l10n) {
+    final hotspotSubtitle = _hotspotMode == 'system'
+        ? (_hotspotSsid != null
+            ? 'SSID: $_hotspotSsid / PASS: ${_hotspotPassword ?? '-'}'
+            : l10n.hotspotChangeInSystemSettings)
+        : (_hotspotEnabled && _hotspotSsid != null
+            ? 'SSID: $_hotspotSsid / PASS: ${_hotspotPassword ?? '-'}'
+            : '无门店 Wi-Fi 时可开启本机热点供手机直连配对');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Read-only Local Status Strip
+        ValueListenableBuilder<Map<String, dynamic>?>(
+          valueListenable: OtaSupervisorService.instance.statusNotifier,
+          builder: (context, status, _) {
+            final sysOta = (status?['systemOta'] is Map)
+                ? Map<String, dynamic>.from(status!['systemOta'] as Map)
+                : const <String, dynamic>{};
+            final kioskVer = status != null
+                ? 'v${status['kioskVersionName'] ?? '-'}'
+                : 'API v${KioskServerService.apiVersion}';
+            final romVer = (sysOta['currentRomVersion'] ?? '-').toString();
+
+            return _framedCard(
+              k,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _statCell(
+                      k,
+                      label: 'LOCAL SKU',
+                      value: _skuCount != null ? '$_skuCount' : '--',
+                    ),
+                  ),
+                  Container(width: 1, height: 64, color: k.line),
+                  Expanded(
+                    child: _statCell(
+                      k,
+                      label: 'TODAY PAID',
+                      value: _todayPaidOrderCount != null
+                          ? '$_todayPaidOrderCount 笔'
+                          : '--',
+                    ),
+                  ),
+                  Container(width: 1, height: 64, color: k.line),
+                  Expanded(
+                    child: _statCell(
+                      k,
+                      label: 'KIOSK / ROM',
+                      value: '$kioskVer · $romVer',
+                      smallValue: true,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+
+        // On-device Network Controls
+        _framedCard(
+          k,
+          child: Column(
+            children: [
+              _row(
+                k,
+                title: '便携热点（无路由器配对直连）',
+                subtitle: hotspotSubtitle,
+                trailing: KioskSwitch(
+                  value: _hotspotEnabled,
+                  onChanged: _networkBusy ? null : _setHotspot,
+                ),
+              ),
+              Divider(height: 1, color: k.line),
+              _row(
+                k,
+                title: '移动数据备用链路',
+                subtitle: l10n.mobileDataHint,
+                trailing: KioskSwitch(
+                  value: _mobileDataEnabled,
+                  onChanged: _networkBusy ? null : _setMobileData,
+                ),
+              ),
+              Divider(height: 1, color: k.line),
+              _row(
+                k,
+                title: '刷新本机局域网状态',
+                subtitle: _serverService.ipAddress != null
+                    ? '当前地址：${_serverService.ipAddress}:${_serverService.port}'
+                    : '未检测到有效局域网 IP',
+                trailing: KioskHardwareButton(
+                  onTap: () async {
+                    await _loadNetworkState();
+                    await _refreshServerStatus();
+                    await _loadDiagnostics();
+                  },
+                  backgroundColor: k.panel,
+                  invertOnPress: true,
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Center(
+                    child: Text(
+                      '刷新状态',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: k.ink,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // On-device Permissions & Emergency Maintenance
+        _framedCard(
+          k,
+          child: Column(
+            children: [
+              _row(
+                k,
+                title: '微信 / 支付宝通知监听权限',
+                subtitle: 'Android 系统要求在本机授予通知使用权，自动收款核销依赖此项',
+                trailing: KioskHardwareButton(
+                  onTap: () async {
+                    await _notificationListenerService.openSettings();
+                    await _loadDiagnostics();
+                  },
+                  backgroundColor:
+                      _notificationAccessEnabled ? k.okTint : k.warnTint,
+                  borderColor: (_notificationAccessEnabled ? k.ok : k.warn)
+                      .withValues(alpha: 0.4),
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Center(
+                    child: Text(
+                      _notificationAccessEnabled ? '● 已授权' : '○ 去开启授权',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _notificationAccessEnabled ? k.ok : k.warn,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: k.line),
+              _row(
+                k,
+                title: '退出到系统桌面启动器',
+                subtitle: '需再次验证管理员 PIN，并自动暂停 Watchdog 守护 15 分钟',
+                trailing: KioskHardwareButton(
+                  onTap: _openLauncher,
+                  borderColor: k.err,
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Center(
+                    child: Text(
+                      '退出收银台',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: k.err,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _statCell(
+    KioskColors k, {
+    required String label,
+    required String value,
+    bool smallValue = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: KioskTheme.mono(
+              fontSize: 10,
+              color: k.ink3,
+              letterSpacing: 1.4,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: KioskTheme.mono(
+              fontSize: smallValue ? 13 : 18,
+              fontWeight: FontWeight.w700,
+              color: k.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(
+    KioskColors k, {
+    required String title,
+    String? subtitle,
+    required Widget trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: k.ink,
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: k.ink2),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          trailing,
         ],
       ),
     );

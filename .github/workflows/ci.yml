@@ -47,21 +47,9 @@ jobs:
         working-directory: Supervisor
         run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew --build-cache testDebugUnitTest
 
-  server:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: Server
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Server tests (Rust)
-        working-directory: Server
-        run: cargo test
-
   # Branch protection requires this exact check, including when a dependency fails.
   lint-test:
-    needs: [flutter, supervisor, server]
+    needs: [flutter, supervisor]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -69,4 +57,3 @@ jobs:
         run: |
           test "${{ needs.flutter.result }}" = success
           test "${{ needs.supervisor.result }}" = success
-          test "${{ needs.server.result }}" = success

@@ -40,7 +40,7 @@
   "backupCreateFailed": "备份创建失败",
   "backupCreateFailedWithReason": "备份失败：{reason}",
   "confirmRestore": "确认恢复",
-  "restoreOverwriteWarning": "此操作将使用该备份覆盖终端商品数据，订单将被保留。是否继续？",
+  "restoreOverwriteWarning": "此操作将使用该备份覆盖目标终端的商品目录、门店配置与收款码，本地订单历史与管理员 PIN 码将被保留。是否继续？",
   "restore": "恢复",
   "restoreCompleted": "恢复成功",
   "restoreFailed": "恢复失败",

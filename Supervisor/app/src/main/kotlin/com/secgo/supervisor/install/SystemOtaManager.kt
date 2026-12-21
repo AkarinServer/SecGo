@@ -10,7 +10,9 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.RecoverySystem
+import android.os.StatFs
 import android.util.Log
+import com.secgo.supervisor.config.SupervisorConfig
 import com.secgo.supervisor.network.OtaDownloader
 import com.secgo.supervisor.protocol.OtaPolicy
 import com.secgo.supervisor.protocol.SystemArtifact
@@ -19,11 +21,14 @@ import com.secgo.supervisor.receiver.SecgoDeviceAdminReceiver
 import com.secgo.supervisor.security.PackageVerifier
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 
 class SystemOtaManager(private val context: Context) {
+    private val storageContext: Context = SupervisorConfig.deviceProtectedContext(context)
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        SupervisorConfig.openDeviceProtectedPrefs(context, PREFS_NAME)
 
     @Volatile
     var state: SystemOtaState = SystemOtaState.fromWire(prefs.getString(KEY_STATE, null))
@@ -36,6 +41,45 @@ class SystemOtaManager(private val context: Context) {
     @Volatile
     var lastError: String? = prefs.getString(KEY_LAST_ERROR, null)
         private set
+
+    init {
+        reconcileStartupState()
+    }
+
+    private fun reconcileStartupState() {
+        if (state != SystemOtaState.INSTALLING && state != SystemOtaState.DOWNLOADING && state != SystemOtaState.VERIFYING) {
+            return
+        }
+        val stagedVer = prefs.getString(KEY_STAGED_VERSION, "").orEmpty()
+        val stagedInc = prefs.getString(KEY_STAGED_INCREMENTAL, "").orEmpty()
+        val currentRom = getCurrentRomVersion()
+        val currentInc = getCurrentIncremental()
+        val alreadyApplied = (stagedVer.isNotBlank() && stagedVer == currentRom) ||
+            (stagedInc.isNotBlank() && stagedInc == currentInc)
+
+        if (alreadyApplied || getStagedPackageFile() == null) {
+            getStagedPackageFile()?.delete()
+            prefs.edit()
+                .remove(KEY_STAGED_PATH)
+                .remove(KEY_STAGED_SHA256)
+                .remove(KEY_STAGED_VERSION)
+                .remove(KEY_STAGED_INCREMENTAL)
+                .remove(KEY_RELEASE_NOTES)
+                .apply()
+            downloadProgressPercent = 0
+            updateState(SystemOtaState.IDLE, null)
+            Log.i(TAG, "Reconciled startup SystemOtaState to IDLE (applied=$alreadyApplied)")
+        } else if (state == SystemOtaState.INSTALLING) {
+            downloadProgressPercent = 100
+            updateState(
+                SystemOtaState.READY_FOR_INSTALL,
+                "Previous system OTA install did not complete; package remains staged",
+            )
+        } else {
+            downloadProgressPercent = 0
+            updateState(SystemOtaState.IDLE, null)
+        }
+    }
 
     private fun hasDirectRecoveryPermission(): Boolean {
         return context.checkSelfPermission("android.permission.RECOVERY") ==
@@ -111,11 +155,18 @@ class SystemOtaManager(private val context: Context) {
         }
 
         try {
+            val targetFile = resolveStagingFile()
+            val spaceError = checkAvailableSpace(targetFile.parentFile ?: targetFile, artifact.sizeBytes)
+            if (spaceError != null) {
+                updateState(SystemOtaState.ERROR, spaceError)
+                onStateChanged()
+                return
+            }
+
             updateState(SystemOtaState.DOWNLOADING, null)
             downloadProgressPercent = 0
             onStateChanged()
 
-            val targetFile = resolveStagingFile()
             OtaDownloader.downloadFile(
                 urls = artifact.urls,
                 mirrorPrefix = mirrorPrefix,
@@ -126,6 +177,16 @@ class SystemOtaManager(private val context: Context) {
                     downloadProgressPercent = pct
                     onStateChanged()
                 }
+            }
+
+            if (artifact.sizeBytes > 0L && targetFile.length() != artifact.sizeBytes) {
+                targetFile.delete()
+                updateState(
+                    SystemOtaState.ERROR,
+                    "System OTA size mismatch: expected=${artifact.sizeBytes}, actual=${targetFile.length()}",
+                )
+                onStateChanged()
+                return
             }
 
             verifyAndStageFile(
@@ -145,6 +206,56 @@ class SystemOtaManager(private val context: Context) {
         }
     }
 
+    fun stageLocalStream(
+        input: InputStream,
+        expectedSizeBytes: Long,
+        expectedSha256: String?,
+        romVersion: String,
+        releaseNotes: String,
+        onStateChanged: () -> Unit,
+    ): Boolean {
+        val destFile = resolveStagingFile()
+        val partFile = File(destFile.parentFile, "${destFile.name}.part")
+        return try {
+            val spaceError = checkAvailableSpace(destFile.parentFile ?: destFile, expectedSizeBytes)
+            if (spaceError != null) {
+                updateState(SystemOtaState.ERROR, spaceError)
+                onStateChanged()
+                return false
+            }
+            updateState(SystemOtaState.VERIFYING, null)
+            onStateChanged()
+            if (partFile.exists()) partFile.delete()
+            FileOutputStream(partFile).use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
+                output.fd.sync()
+            }
+            if (destFile.exists()) destFile.delete()
+            if (!partFile.renameTo(destFile)) {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }
+            val actualSha = PackageVerifier.computeSha256(destFile)
+            val shaToCheck = expectedSha256?.takeIf { it.isNotBlank() } ?: actualSha
+            verifyAndStageFile(
+                file = destFile,
+                expectedSha256 = shaToCheck,
+                romVersion = romVersion.ifBlank { "manual-local-ota" },
+                incremental = romVersion.ifBlank { "manual-local-ota" },
+                releaseNotes = releaseNotes,
+                minBatteryPercent = 40,
+                requireCharging = true,
+                onStateChanged = onStateChanged,
+            )
+        } catch (e: Exception) {
+            partFile.delete()
+            Log.e(TAG, "stageLocalStream failed: ${e.message}", e)
+            updateState(SystemOtaState.ERROR, "Local system OTA staging failed: ${e.message}")
+            onStateChanged()
+            false
+        }
+    }
+
     fun stageLocalPackage(
         sourceFile: File,
         expectedSha256: String?,
@@ -153,11 +264,22 @@ class SystemOtaManager(private val context: Context) {
         onStateChanged: () -> Unit,
     ): Boolean {
         return try {
-            updateState(SystemOtaState.VERIFYING, null)
-            onStateChanged()
             val destFile = resolveStagingFile()
             if (sourceFile.canonicalPath != destFile.canonicalPath) {
-                sourceFile.copyTo(destFile, overwrite = true)
+                val spaceError = checkAvailableSpace(destFile.parentFile ?: destFile, sourceFile.length())
+                if (spaceError != null) {
+                    updateState(SystemOtaState.ERROR, spaceError)
+                    onStateChanged()
+                    return false
+                }
+            }
+            updateState(SystemOtaState.VERIFYING, null)
+            onStateChanged()
+            if (sourceFile.canonicalPath != destFile.canonicalPath) {
+                if (destFile.exists()) destFile.delete()
+                if (!sourceFile.renameTo(destFile)) {
+                    sourceFile.copyTo(destFile, overwrite = true)
+                }
             }
             val actualSha = PackageVerifier.computeSha256(destFile)
             val shaToCheck = expectedSha256?.takeIf { it.isNotBlank() } ?: actualSha
@@ -338,12 +460,35 @@ class SystemOtaManager(private val context: Context) {
         return true
     }
 
+    private fun checkAvailableSpace(targetDir: File, expectedBytes: Long): String? {
+        return try {
+            if (!targetDir.exists()) targetDir.mkdirs()
+            val stat = StatFs(targetDir.absolutePath)
+            val available = stat.availableBytes
+            val minNeeded = if (expectedBytes > 0L) {
+                expectedBytes + MIN_SPACE_HEADROOM_BYTES
+            } else {
+                MIN_UNKNOWN_SIZE_SPACE_BYTES
+            }
+            if (available < minNeeded) {
+                val availMb = available / (1024 * 1024)
+                val needMb = minNeeded / (1024 * 1024)
+                "Insufficient storage for system OTA: available=${availMb}MB, required>=${needMb}MB"
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "StatFs check skipped: ${e.message}")
+            null
+        }
+    }
+
     private fun resolveStagingFile(): File {
         val systemOtaDir = File("/data/ota_package")
         if (systemOtaDir.exists() && systemOtaDir.isDirectory && systemOtaDir.canWrite()) {
             return File(systemOtaDir, "secgo_system_update.zip")
         }
-        val fallbackDir = File(context.filesDir, "ota")
+        val fallbackDir = File(storageContext.filesDir, "ota")
         fallbackDir.mkdirs()
         return File(fallbackDir, "secgo_system_update.zip")
     }
@@ -408,6 +553,8 @@ class SystemOtaManager(private val context: Context) {
     companion object {
         private const val TAG = "SecGoSystemOta"
         private const val PREFS_NAME = "secgo_system_ota"
+        private const val MIN_SPACE_HEADROOM_BYTES = 64L * 1024 * 1024
+        private const val MIN_UNKNOWN_SIZE_SPACE_BYTES = 128L * 1024 * 1024
         private const val KEY_STATE = "state"
         private const val KEY_LAST_ERROR = "last_error"
         private const val KEY_STAGED_PATH = "staged_path"

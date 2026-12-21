@@ -147,8 +147,11 @@ object PackageVerifier {
 
     @Suppress("DEPRECATION")
     private fun getPackageArchiveInfoCompat(pm: PackageManager, path: String): PackageInfo? {
+        // Android 9/10 (API 28-29) AOSP bug: ApplicationPackageManager.getPackageArchiveInfo only
+        // triggers PackageParser.collectCertificates() when GET_SIGNATURES is set alongside
+        // GET_SIGNING_CERTIFICATES. Passing both guarantees signing certificates are populated.
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         } else {
             PackageManager.GET_SIGNATURES
         }
@@ -159,7 +162,7 @@ object PackageVerifier {
     private fun getInstalledPackageInfoCompat(pm: PackageManager, packageName: String): PackageInfo? {
         return try {
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
             } else {
                 PackageManager.GET_SIGNATURES
             }
@@ -173,8 +176,13 @@ object PackageVerifier {
     private fun extractSignerDigests(info: PackageInfo): Set<String> {
         val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             info.signingInfo?.let { si ->
-                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
-            }
+                val primary = if (si.hasMultipleSigners()) {
+                    si.apkContentsSigners
+                } else {
+                    si.signingCertificateHistory ?: si.apkContentsSigners
+                }
+                if (primary != null && primary.isNotEmpty()) primary else null
+            } ?: info.signatures
         } else {
             info.signatures
         }

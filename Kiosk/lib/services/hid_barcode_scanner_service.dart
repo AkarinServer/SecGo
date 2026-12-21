@@ -18,7 +18,8 @@ class HidBarcodeBuffer {
     required int nowMs,
   }) {
     if (isEnter) {
-      final result = _buffer.toString().trim();
+      final expired = _lastKeyMs > 0 && (nowMs - _lastKeyMs) > maxInterKeyMs;
+      final result = expired ? '' : _buffer.toString().trim();
       _buffer.clear();
       _lastKeyMs = 0;
       if (result.length >= minLength) {

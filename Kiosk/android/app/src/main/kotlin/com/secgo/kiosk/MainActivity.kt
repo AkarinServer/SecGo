@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.location.LocationManager
 import android.net.wifi.WifiConfiguration
 import android.os.Build
@@ -14,6 +15,11 @@ import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import android.view.InputDevice
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.net.wifi.WifiManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -58,12 +64,35 @@ class MainActivity : FlutterActivity() {
         "getLatestWechatPaymentNotification" -> result.success(getLatestWechatPaymentNotification())
         "getActiveWechatNotificationsSnapshot" -> result.success(getActiveWechatNotificationsSnapshot())
         "openLauncherHome" -> {
-          val intent =
+          val homeIntent =
             Intent(Intent.ACTION_MAIN).apply {
               addCategory(Intent.CATEGORY_HOME)
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-          startActivity(intent)
+          val candidates =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              packageManager.queryIntentActivities(homeIntent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+              @Suppress("DEPRECATION")
+              packageManager.queryIntentActivities(homeIntent, 0)
+            }
+          val nonSelfLaunchers =
+            candidates
+              .mapNotNull { it.activityInfo }
+              .filter { it.packageName != packageName }
+          val target =
+            nonSelfLaunchers.firstOrNull { it.packageName == "com.android.launcher3" }
+              ?: nonSelfLaunchers.firstOrNull()
+          if (target != null) {
+            val launch =
+              Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                setClassName(target.packageName, target.name)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            startActivity(launch)
+          } else {
+            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
           result.success(true)
         }
         "openApp" -> {
@@ -126,6 +155,19 @@ class MainActivity : FlutterActivity() {
       },
     )
 
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DISPLAY_CHANNEL).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "setScreenBrightness" -> {
+          val raw = call.argument<Double>("brightness")
+          runOnUiThread {
+            applyWindowBrightness(raw?.toFloat())
+          }
+          result.success(true)
+        }
+        else -> result.notImplemented()
+      }
+    }
+
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_CHANNEL).setMethodCallHandler { call, result ->
       val audio = audioFeedback ?: KioskAudioFeedback(this).also { audioFeedback = it }
       when (call.method) {
@@ -143,8 +185,19 @@ class MainActivity : FlutterActivity() {
         }
         "speak" -> {
           val text = call.argument<String>("text") ?: ""
-          audio.speak(text)
-          result.success(true)
+          result.success(audio.speak(text))
+        }
+        "isTtsReady" -> {
+          result.success(audio.isTtsReady())
+        }
+        "hasExternalHidKeyboard" -> {
+          val hasExternal = InputDevice.getDeviceIds().any { id ->
+            val dev = InputDevice.getDevice(id)
+            dev != null &&
+              dev.isExternal &&
+              (dev.sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+          }
+          result.success(hasExternal)
         }
         else -> result.notImplemented()
       }
@@ -195,6 +248,14 @@ class MainActivity : FlutterActivity() {
         "resumeWatchdog" -> {
           result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_RESUME_WATCHDOG))
         }
+        "rebootDevice" -> {
+          val forceImmediate = call.argument<Boolean>("forceImmediate") ?: false
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_REBOOT_DEVICE) {
+              putExtra(SupervisorBridge.EXTRA_IMMEDIATE, forceImmediate)
+            },
+          )
+        }
         "confirmSystemOta" -> {
           val bypassPowerCheck = call.argument<Boolean>("bypassPowerCheck") ?: false
           result.success(
@@ -205,6 +266,14 @@ class MainActivity : FlutterActivity() {
         }
         "cancelSystemOta" -> {
           result.success(SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_CANCEL_SYSTEM_OTA))
+        }
+        "reportDbBackupResult" -> {
+          val success = call.argument<Boolean>("success") ?: false
+          result.success(
+            SupervisorBridge.sendExplicitCommand(this, SupervisorBridge.ACTION_DB_BACKUP_RESULT) {
+              putExtra(SupervisorBridge.EXTRA_SUCCESS, success)
+            },
+          )
         }
         "pushLocalPackage" -> {
           val filePath = call.argument<String>("filePath") ?: ""
@@ -317,8 +386,14 @@ class MainActivity : FlutterActivity() {
             val locationManager = applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val locationEnabled =
               try {
-                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                  locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                  // On embedded Android 9/10 kiosks without GPS or GMS (like HST-D1 RK3399),
+                  // GPS_PROVIDER and NETWORK_PROVIDER are absent even when Location is ON.
+                  locationManager.isLocationEnabled
+                } else {
+                  locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                }
               } catch (_: Exception) {
                 false
               }
@@ -363,8 +438,9 @@ class MainActivity : FlutterActivity() {
               },
               Handler(Looper.getMainLooper()),
             )
-          } catch (_: Exception) {
-            lastHotspotErrorMessage = "exception"
+          } catch (e: Exception) {
+            Log.w("SecgoNetwork", "startLocalOnlyHotspot exception: ${e.message}", e)
+            lastHotspotErrorMessage = e.message?.takeIf { it.isNotBlank() } ?: "exception"
             result.success(false)
           }
         }
@@ -429,6 +505,7 @@ class MainActivity : FlutterActivity() {
 
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
+    applyImmersiveKioskMode()
 
     receiver =
       object : BroadcastReceiver() {
@@ -486,7 +563,56 @@ class MainActivity : FlutterActivity() {
     }
   }
 
+  override fun onPostResume() {
+    super.onPostResume()
+    applyImmersiveKioskMode()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      applyImmersiveKioskMode()
+    }
+  }
+
+  private fun applyWindowBrightness(level: Float?) {
+    val lp = window.attributes
+    lp.screenBrightness = if (level == null) {
+      WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    } else {
+      level.coerceIn(0.05f, 1.0f)
+    }
+    window.attributes = lp
+  }
+
+  private fun applyImmersiveKioskMode() {
+    @Suppress("DEPRECATION")
+    run {
+      window.statusBarColor = Color.TRANSPARENT
+      window.navigationBarColor = Color.TRANSPARENT
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      window.setDecorFitsSystemWindows(false)
+      window.insetsController?.let { controller ->
+        controller.systemBarsBehavior =
+          WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsets.Type.systemBars())
+      }
+    } else {
+      @Suppress("DEPRECATION")
+      window.decorView.systemUiVisibility = (
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+          or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+          or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+          or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+          or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+          or View.SYSTEM_UI_FLAG_FULLSCREEN
+        )
+    }
+  }
+
   override fun onDestroy() {
+    applyWindowBrightness(null)
     receiver?.let {
       try {
         unregisterReceiver(it)
@@ -759,6 +885,7 @@ class MainActivity : FlutterActivity() {
     private const val METHOD_CHANNEL = "com.secgo.kiosk/notification_listener"
     private const val EVENTS_CHANNEL = "com.secgo.kiosk/notifications"
     private const val NETWORK_CHANNEL = "com.secgo.kiosk/network"
+    private const val DISPLAY_CHANNEL = "com.secgo.kiosk/display"
     private const val AUDIO_CHANNEL = "com.secgo.kiosk/audio"
     private const val OTA_CHANNEL = "com.secgo.kiosk/ota"
     private const val OTA_EVENTS_CHANNEL = "com.secgo.kiosk/ota_events"

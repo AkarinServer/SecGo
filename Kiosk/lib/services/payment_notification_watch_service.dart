@@ -87,11 +87,25 @@ class PaymentNotificationWatchService {
     final wechatSnapshot = await _notificationListenerService.getActiveWechatNotificationsSnapshot();
     for (final n in alipaySnapshot) {
       final key = n['key'];
-      if (key is String && key.isNotEmpty) keys.add(buildProviderKey(alipayPackage, key));
+      final postTime = n['postTime'];
+      if (key is String && key.isNotEmpty) {
+        keys.add(
+          postTime is int
+              ? buildNotificationFingerprint(alipayPackage, key, postTime)
+              : buildProviderKey(alipayPackage, key),
+        );
+      }
     }
     for (final n in wechatSnapshot) {
       final key = n['key'];
-      if (key is String && key.isNotEmpty) keys.add(buildProviderKey(wechatPackage, key));
+      final postTime = n['postTime'];
+      if (key is String && key.isNotEmpty) {
+        keys.add(
+          postTime is int
+              ? buildNotificationFingerprint(wechatPackage, key, postTime)
+              : buildProviderKey(wechatPackage, key),
+        );
+      }
     }
     return keys;
   }
@@ -195,11 +209,16 @@ class PaymentNotificationWatchService {
     final key = notification['key'];
     if (key is! String || key.isEmpty) return;
     final providerKey = buildProviderKey(providerPackage, key);
-    if (baselineKeys.contains(providerKey)) return;
 
     final postTime = notification['postTime'];
     if (postTime is! int) return;
     if (postTime <= checkoutTimeMs) return;
+
+    final fingerprint = buildNotificationFingerprint(providerPackage, key, postTime);
+    if (baselineKeys.contains(fingerprint)) return;
+
+    final category = _toStrOrNull(notification['category'])?.toLowerCase();
+    if (category != null && _disallowedCategories.contains(category)) return;
 
     final seenPostTime = _seenMaxPostTimeByKey[providerKey];
     if (seenPostTime != null && postTime <= seenPostTime) return;
@@ -213,7 +232,7 @@ class PaymentNotificationWatchService {
         ? parseAlipaySuccessAmountFen(combined)
         : parseWeChatSuccessAmountFen(combined);
     if (parsedFen == null) {
-      if (_loggedParseFailureKeys.add(providerKey)) {
+      if (_loggedParseFailureKeys.add(fingerprint)) {
         debugPrint(
           'PaymentWatch parseFailed orderId=$orderId provider=$providerPackage key=$key postTime=$postTime combined=$combined',
         );
@@ -237,41 +256,85 @@ class PaymentNotificationWatchService {
     }
 
     final used = providerPackage == alipayPackage
-        ? await _db.isAlipayNotificationKeyAlreadyUsed(key)
-        : await _db.isWechatNotificationKeyAlreadyUsed(key);
+        ? await _db.isAlipayNotificationKeyAlreadyUsed(key, postTimeMs: postTime)
+        : await _db.isWechatNotificationKeyAlreadyUsed(key, postTimeMs: postTime);
     if (used) return;
 
     debugPrint(
       'PaymentWatch matched orderId=$orderId provider=$providerPackage key=$key postTime=$postTime fen=$parsedFen',
     );
-    if (providerPackage == alipayPackage) {
-      await _db.updateOrderAlipayMatch(
-        orderId: orderId,
-        checkoutTimeMs: checkoutTimeMs,
-        matchedKey: key,
-        matchedPostTimeMs: postTime,
-        matchedTitle: title,
-        matchedText: text ?? bigText,
-        matchedParsedAmountFen: parsedFen,
+    final updated = providerPackage == alipayPackage
+        ? await _db.updateOrderAlipayMatch(
+            orderId: orderId,
+            checkoutTimeMs: checkoutTimeMs,
+            matchedKey: key,
+            matchedPostTimeMs: postTime,
+            matchedTitle: title,
+            matchedText: text ?? bigText,
+            matchedParsedAmountFen: parsedFen,
+          )
+        : await _db.updateOrderWechatMatch(
+            orderId: orderId,
+            checkoutTimeMs: checkoutTimeMs,
+            matchedKey: key,
+            matchedPostTimeMs: postTime,
+            matchedTitle: title,
+            matchedText: text ?? bigText,
+            matchedParsedAmountFen: parsedFen,
+          );
+
+    if (!updated) {
+      debugPrint(
+        'PaymentWatch ignored match because order update affected 0 rows orderId=$orderId key=$key',
       );
-    } else {
-      await _db.updateOrderWechatMatch(
-        orderId: orderId,
-        checkoutTimeMs: checkoutTimeMs,
-        matchedKey: key,
-        matchedPostTimeMs: postTime,
-        matchedTitle: title,
-        matchedText: text ?? bigText,
-        matchedParsedAmountFen: parsedFen,
-      );
+      return;
     }
 
     await stop();
     onMatched();
   }
 
+  static const Set<String> _disallowedCategories = {
+    'call',
+    'alarm',
+    'transport',
+    'progress',
+    'system',
+    'email',
+    'social',
+  };
+
+  static const List<String> _negativeKeywords = [
+    '未成功',
+    '失败',
+    '退款',
+    '已退',
+    '退回',
+    '撤销',
+    '取消',
+    '未到账',
+    '待付款',
+    '付款给',
+    '支付给',
+  ];
+
+  static bool _containsNegativeKeyword(String s) {
+    for (final kw in _negativeKeywords) {
+      if (s.contains(kw)) return true;
+    }
+    return false;
+  }
+
   static String buildProviderKey(String packageName, String key) {
     return '$packageName|$key';
+  }
+
+  static String buildNotificationFingerprint(
+    String packageName,
+    String key,
+    int postTimeMs,
+  ) {
+    return '$packageName|$key|$postTimeMs';
   }
 
   static String? _toStrOrNull(Object? v) {
@@ -296,8 +359,10 @@ class PaymentNotificationWatchService {
   }
 
   static int? parseAlipaySuccessAmountFen(String s) {
-    final m = RegExp(r'成功收款\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?\s*元')
-        .firstMatch(s);
+    if (_containsNegativeKeyword(s)) return null;
+    final m = RegExp(
+      r'成功收款\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?(?![0-9.])\s*元',
+    ).firstMatch(s);
     if (m == null) return null;
     final intPart = (m.group(1) ?? '').replaceAll(',', '');
     if (intPart.isEmpty) return null;
@@ -307,10 +372,16 @@ class PaymentNotificationWatchService {
   }
 
   static int? parseWeChatSuccessAmountFen(String s) {
+    if (_containsNegativeKeyword(s)) return null;
     final patterns = <RegExp>[
-      RegExp(r'收款\s*到账\s*[¥￥]\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?'),
       RegExp(
-        r'(?:微信支付)?\s*收款\s*(?:到账)?\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?\s*(?:元)?',
+        r'收款\s*到账\s*[¥￥]\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?(?![0-9.])',
+      ),
+      RegExp(
+        r'收款\s*到账\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?(?![0-9.])\s*元',
+      ),
+      RegExp(
+        r'微信支付\s*收款\s*(?:到账)?\s*[¥￥]?\s*([0-9][0-9,]*)(?:\.([0-9]{1,2}))?(?![0-9.])\s*元',
       ),
     ];
     for (final p in patterns) {

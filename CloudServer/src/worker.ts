@@ -1,0 +1,656 @@
+import { createOidcConfigFromEnv, verifyOidcToken } from "akarin-cloudflare-kit/auth";
+import {
+  authenticateBearer,
+  BodyTooLargeError,
+  createLogger,
+  handleCorsPreflight,
+  InvalidBodyError,
+  jsonResponse,
+  OPAQUE_TOKEN_PATTERN,
+  randomToken,
+  readBytes,
+  readJson,
+  sha256Base64Url,
+  sha256Hex,
+  unauthorizedResponse,
+  withCors,
+  type CorsOptions,
+} from "akarin-cloudflare-kit/http";
+import {
+  createR2PresignedUrl,
+  R2ObjectHelper,
+  signWorkerUrl,
+  verifyWorkerUrl,
+} from "akarin-cloudflare-kit/storage";
+import { isValidBarcode, lookupAliCloudBarcode } from "./barcode.js";
+import type {
+  DeviceCommandType,
+  DeviceHeartbeatPayload,
+  Env,
+  JsonObject,
+  RpcAdminSession,
+  RpcDeviceAuth,
+} from "./types.js";
+
+export { StoreHub } from "./store-hub.js";
+
+const AUTH_HUB_NAME = "__auth__";
+const SAFE_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const MAX_QR_BYTES = 5 * 1024 * 1024; // 5 MiB
+const MAX_BACKUP_BYTES = 95 * 1024 * 1024; // 95 MiB (stay under Workers 100 MiB cap)
+const VALID_COMMAND_TYPES = new Set<DeviceCommandType>([
+  "reboot",
+  "ota_check",
+  "ota_push",
+  "ota_system_confirm",
+  "ota_system_cancel",
+  "backup_now",
+  "restore_backup",
+  "relaunch_kiosk",
+  "pause_watchdog",
+  "resume_watchdog",
+  "update_ota_config",
+  "sync_products",
+  "sync_config",
+  "sync_qrs",
+]);
+
+const logger = createLogger("secgo-cloud");
+
+function buildCorsOptions(env: Env): CorsOptions {
+  const origins = (env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    allowedOrigins: origins.length > 0 ? origins : ["*"],
+    allowedHeaders: ["Authorization", "Content-Type", "X-Sha256"],
+  };
+}
+
+function getAuthHub(env: Env) {
+  return env.STORE_HUB.get(env.STORE_HUB.idFromName(AUTH_HUB_NAME));
+}
+
+function getStoreHub(env: Env, storeId: string) {
+  return env.STORE_HUB.get(env.STORE_HUB.idFromName(`store:${storeId}`));
+}
+
+async function authAdmin(request: Request, env: Env) {
+  const authHub = getAuthHub(env);
+  return await authenticateBearer<RpcAdminSession>(request, async (h) => {
+    const res = await authHub.verifyAdminSession(h);
+    return res ? ({ ...res } as RpcAdminSession) : null;
+  });
+}
+
+async function authDevice(request: Request, env: Env, storeId: string, scope?: string) {
+  const hub = getStoreHub(env, storeId);
+  return await authenticateBearer<RpcDeviceAuth>(request, async (h) => {
+    const res = await hub.verifyDeviceToken(h, scope);
+    return res ? ({ ...res } as RpcDeviceAuth) : null;
+  });
+}
+
+function isSafeId(id: string): boolean {
+  return SAFE_ID_PATTERN.test(id) && id !== "__auth__";
+}
+
+function sanitizeR2KeySegment(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  if (pathname === "/health" && request.method === "GET") {
+    return jsonResponse({ ok: true, service: "secgo-cloud", timestampMs: Date.now() });
+  }
+
+  const authHub = getAuthHub(env);
+
+  // ==================== 1. Admin OIDC Session Login ====================
+  if (pathname === "/api/session" && request.method === "POST") {
+    const body = await readJson(request, 16_384);
+    const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+    const verified = await verifyOidcToken(provider, body.idToken, {
+      ...createOidcConfigFromEnv(env),
+      onUpstreamError: (p, code) => logger.warn("oidc_upstream_error", { provider: p, code }),
+    });
+    if (!verified.ok) {
+      return jsonResponse({ error: verified.reason }, verified.status);
+    }
+
+    const device = typeof body.device === "string" && body.device.trim()
+      ? body.device.trim().slice(0, 64)
+      : `web_${randomToken(8)}`;
+    const label = typeof body.label === "string" && body.label.trim()
+      ? body.label.trim().slice(0, 64)
+      : "Manager";
+
+    const token = randomToken();
+    const hash = await sha256Base64Url(token);
+    const session = await authHub.createAdminSession({
+      hash,
+      subject: verified.claims.principal,
+      device,
+      label,
+      provider,
+      role: verified.role,
+    });
+    return jsonResponse({
+      token,
+      subject: session.subject,
+      role: session.role,
+      device: session.device,
+      expires: session.expires,
+    });
+  }
+
+  // ==================== 2. Signed Temporary File Downloads/Uploads (No Bearer needed) ====================
+  const signedBackupMatch = /^\/api\/signed\/stores\/([^/]+)\/backups\/([^/]+)$/.exec(pathname);
+  if (signedBackupMatch && request.method === "GET") {
+    const secret = env.WORKER_SIGNING_SECRET?.trim();
+    if (!secret) return jsonResponse({ error: "Signed URLs not configured" }, 503);
+    const storeId = decodeURIComponent(signedBackupMatch[1]!);
+    const backupId = decodeURIComponent(signedBackupMatch[2]!);
+    if (!isSafeId(storeId) || !isSafeId(backupId)) {
+      return jsonResponse({ error: "Invalid identifier" }, 400);
+    }
+    const verified = await verifyWorkerUrl(request, secret, {
+      expectedScope: `backup:${storeId}:${backupId}`,
+    });
+    if (!verified.ok) {
+      return jsonResponse({ error: `Signed URL invalid: ${verified.reason}` }, 403);
+    }
+    const hub = getStoreHub(env, storeId);
+    const meta = await hub.getBackupMeta(backupId);
+    if (!meta) return jsonResponse({ error: "Backup not found" }, 404);
+    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key, {
+      downloadFilename: `${meta.deviceId}_${backupId}.db`,
+    });
+    return resp ?? jsonResponse({ error: "Backup object missing in R2" }, 404);
+  }
+
+  // ==================== 3. Admin Session Management ====================
+  if (pathname === "/api/sessions" && request.method === "GET") {
+    const auth = await authAdmin(request, env);
+    if (!auth.ok) return auth.response;
+    const sessions = await authHub.listAdminSessions();
+    return jsonResponse({ current: auth.principal.device, sessions });
+  }
+
+  if (pathname === "/api/sessions/revoke" && request.method === "POST") {
+    const auth = await authAdmin(request, env);
+    if (!auth.ok) return auth.response;
+    const body = await readJson(request, 4096);
+    const device = typeof body.device === "string" ? body.device.trim() : "";
+    if (!device || device === auth.principal.device) {
+      return jsonResponse({ error: "Invalid target device" }, 400);
+    }
+    const res = await authHub.revokeAdminDevice(device);
+    return jsonResponse({ ok: true, ...res });
+  }
+
+  // ==================== 4. AliCloud Barcode Proxy (Cached in DO SQLite) ====================
+  const barcodeMatch = /^\/api\/barcode\/([^/]+)$/.exec(pathname);
+  if (barcodeMatch && request.method === "GET") {
+    const barcode = decodeURIComponent(barcodeMatch[1]!).trim();
+    if (!isValidBarcode(barcode)) {
+      return jsonResponse({ error: "Invalid barcode" }, 400);
+    }
+    // Allow either authenticated admin OR authenticated device (pass ?storeId=... for device)
+    const storeIdForDev = url.searchParams.get("storeId")?.trim() || "default";
+    const adminAuth = await authAdmin(request, env);
+    if (!adminAuth.ok) {
+      if (!isSafeId(storeIdForDev)) return adminAuth.response;
+      const devAuth = await authDevice(request, env, storeIdForDev);
+      if (!devAuth.ok) return devAuth.response;
+    }
+
+    const cached = await authHub.getCachedBarcode(barcode);
+    if (cached) {
+      return jsonResponse(cached);
+    }
+    const lookedUp = await lookupAliCloudBarcode(barcode, env);
+    if (!lookedUp.ok) {
+      return jsonResponse({ error: lookedUp.error }, lookedUp.status);
+    }
+    await authHub.putCachedBarcode(lookedUp.data);
+    return jsonResponse(lookedUp.data);
+  }
+
+  // ==================== 5. Store-scoped Routes (`/api/stores/:storeId/...`) ====================
+  const storePrefix = /^\/api\/stores\/([^/]+)(\/.*)$/.exec(pathname);
+  if (!storePrefix) {
+    return jsonResponse({ error: "Not found" }, 404);
+  }
+  const storeId = decodeURIComponent(storePrefix[1]!);
+  const subPath = storePrefix[2]!;
+  if (!isSafeId(storeId)) {
+    return jsonResponse({ error: "Invalid storeId" }, 400);
+  }
+  const hub = getStoreHub(env, storeId);
+
+  // --- 5.1 Realtime WebSocket (Admin or Device) ---
+  if (subPath === "/ws") {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return jsonResponse({ error: "Expected WebSocket upgrade" }, 426);
+    }
+    // Strip any client-supplied internal headers before authenticating
+    const cleanHeaders = new Headers();
+    request.headers.forEach((v, k) => {
+      if (!k.toLowerCase().startsWith("x-internal-")) {
+        cleanHeaders.set(k, v);
+      }
+    });
+
+    // Browser WebSocket API cannot set custom Authorization headers; allow
+    // opaque token via ?token= query param strictly on the /ws upgrade route.
+    let wsAuthRequest = request;
+    if (!request.headers.get("Authorization")) {
+      const qToken = url.searchParams.get("token")?.trim() ?? "";
+      if (qToken && OPAQUE_TOKEN_PATTERN.test(qToken)) {
+        const hdrs = new Headers(request.headers);
+        hdrs.set("Authorization", `Bearer ${qToken}`);
+        wsAuthRequest = new Request(request.url, { headers: hdrs });
+      }
+    }
+
+    const adminAuth = await authAdmin(wsAuthRequest, env);
+    if (adminAuth.ok) {
+      cleanHeaders.set("x-internal-actor", "admin");
+      cleanHeaders.set("x-internal-token-hash", adminAuth.tokenHash);
+      cleanHeaders.set("x-internal-subject-id", adminAuth.principal.device);
+      cleanHeaders.set("x-internal-role", "admin");
+      cleanHeaders.set("x-internal-expires", String(adminAuth.principal.expires));
+      return hub.fetch(new Request(request.url, { headers: cleanHeaders }));
+    }
+
+    const devAuth = await authDevice(wsAuthRequest, env, storeId, "control");
+    if (devAuth.ok) {
+      cleanHeaders.set("x-internal-actor", "device");
+      cleanHeaders.set("x-internal-token-hash", devAuth.tokenHash);
+      cleanHeaders.set("x-internal-subject-id", devAuth.principal.deviceId);
+      cleanHeaders.set("x-internal-role", "device");
+      return hub.fetch(new Request(request.url, { headers: cleanHeaders }));
+    }
+
+    return unauthorizedResponse();
+  }
+
+  // --- 5.2 Device-authenticated Endpoints ---
+  if (subPath === "/device/heartbeat" && request.method === "POST") {
+    const devAuth = await authDevice(request, env, storeId, "control");
+    if (!devAuth.ok) return devAuth.response;
+    const payload = await readJson<DeviceHeartbeatPayload & JsonObject>(request, 32_768);
+    const res = await hub.recordHeartbeat(devAuth.principal.deviceId, payload);
+    return jsonResponse(res);
+  }
+
+  const ackMatch = /^\/device\/commands\/([^/]+)\/ack$/.exec(subPath);
+  if (ackMatch && request.method === "POST") {
+    const devAuth = await authDevice(request, env, storeId, "control");
+    if (!devAuth.ok) return devAuth.response;
+    const body = await readJson(request, 32_768);
+    const status = body.status;
+    if (status !== "running" && status !== "succeeded" && status !== "failed") {
+      return jsonResponse({ error: "Invalid command ack status" }, 400);
+    }
+    const updated = await hub.ackCommand({
+      deviceId: devAuth.principal.deviceId,
+      commandId: decodeURIComponent(ackMatch[1]!),
+      status,
+      result:
+        typeof body.result === "object" && body.result !== null
+          ? (body.result as JsonObject)
+          : null,
+    });
+    if (!updated) return jsonResponse({ error: "Command not found" }, 404);
+    return jsonResponse({ ok: true, command: updated });
+  }
+
+  if (subPath === "/orders/push" && request.method === "POST") {
+    const devAuth = await authDevice(request, env, storeId, "sync");
+    if (!devAuth.ok) return devAuth.response;
+    const body = await readJson(request, 2 * 1024 * 1024);
+    const orders = Array.isArray(body.orders) ? (body.orders as JsonObject[]) : null;
+    if (!orders) return jsonResponse({ error: "Expected orders array" }, 400);
+    const res = await hub.pushOrders(devAuth.principal.deviceId, orders);
+    return jsonResponse({ ok: true, ...res });
+  }
+
+  // --- 5.3 Shared Admin OR Device Endpoints (Products, Device Config/QRs/Backups) ---
+  if (subPath === "/products" && request.method === "GET") {
+    const adminAuth = await authAdmin(request, env);
+    if (!adminAuth.ok) {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok) return devAuth.response;
+    }
+    const includeDeleted = url.searchParams.get("include_deleted") !== "0";
+    const products = await hub.listProducts(includeDeleted);
+    return jsonResponse({ products });
+  }
+
+  if (subPath === "/products/sync" && request.method === "POST") {
+    let tokenHash: string;
+    const adminAuth = await authAdmin(request, env);
+    if (adminAuth.ok) {
+      tokenHash = adminAuth.tokenHash;
+    } else {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok) return devAuth.response;
+      tokenHash = devAuth.tokenHash;
+    }
+    const body = await readJson(request, 4 * 1024 * 1024);
+    const items = Array.isArray(body.products) ? (body.products as JsonObject[]) : null;
+    if (!items) return jsonResponse({ error: "Expected products array" }, 400);
+    const res = await hub.syncProducts(items, { excludeTokenHash: tokenHash });
+    return jsonResponse({ ok: true, ...res });
+  }
+
+  const qrItemMatch = /^\/devices\/([^/]+)\/qrs\/([^/]+)$/.exec(subPath);
+  if (qrItemMatch && request.method === "GET") {
+    const deviceId = decodeURIComponent(qrItemMatch[1]!);
+    const provider = decodeURIComponent(qrItemMatch[2]!).trim().toLowerCase();
+    const adminAuth = await authAdmin(request, env);
+    if (!adminAuth.ok) {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok || devAuth.principal.deviceId !== deviceId) return unauthorizedResponse();
+    }
+    const meta = await hub.getDeviceQrMeta(deviceId, provider);
+    if (!meta) return jsonResponse({ error: "QR not found" }, 404);
+    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key);
+    return resp ?? jsonResponse({ error: "QR binary missing in R2" }, 404);
+  }
+
+  const qrListMatch = /^\/devices\/([^/]+)\/qrs$/.exec(subPath);
+  if (qrListMatch && request.method === "GET") {
+    const deviceId = decodeURIComponent(qrListMatch[1]!);
+    const adminAuth = await authAdmin(request, env);
+    if (!adminAuth.ok) {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok || devAuth.principal.deviceId !== deviceId) return unauthorizedResponse();
+    }
+    const list = await hub.listDeviceQrs(deviceId);
+    return jsonResponse(list);
+  }
+
+  const cfgMatch = /^\/devices\/([^/]+)\/config$/.exec(subPath);
+  if (cfgMatch && request.method === "GET") {
+    const deviceId = decodeURIComponent(cfgMatch[1]!);
+    const adminAuth = await authAdmin(request, env);
+    if (!adminAuth.ok) {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok || devAuth.principal.deviceId !== deviceId) return unauthorizedResponse();
+    }
+    return jsonResponse(await hub.getDeviceConfig(deviceId));
+  }
+
+  const backupUploadMatch = /^\/devices\/([^/]+)\/backups$/.exec(subPath);
+  if (backupUploadMatch && request.method === "PUT") {
+    const deviceId = decodeURIComponent(backupUploadMatch[1]!);
+    if (!isSafeId(deviceId)) return jsonResponse({ error: "Invalid deviceId" }, 400);
+    let actorLabel: string;
+    const adminAuth = await authAdmin(request, env);
+    if (adminAuth.ok) {
+      actorLabel = adminAuth.principal.subject;
+    } else {
+      const devAuth = await authDevice(request, env, storeId, "sync");
+      if (!devAuth.ok || devAuth.principal.deviceId !== deviceId) return unauthorizedResponse();
+      actorLabel = `device:${deviceId}`;
+    }
+
+    const bytes = await readBytes(request, MAX_BACKUP_BYTES);
+    if (bytes.byteLength === 0) return jsonResponse({ error: "Empty backup payload" }, 400);
+    const sha256 = await sha256Hex(bytes);
+    const backupId = `bk_${Date.now()}_${randomToken(6)}`;
+    const r2Key = `stores/${sanitizeR2KeySegment(storeId)}/backups/${sanitizeR2KeySegment(deviceId)}/${backupId}.db`;
+
+    await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
+      contentType: "application/x-sqlite3",
+      sha256Hex: sha256,
+      customMetadata: { storeId, deviceId, backupId },
+    });
+    const saved = await hub.recordBackup({
+      id: backupId,
+      deviceId,
+      r2Key,
+      sizeBytes: bytes.byteLength,
+      sha256,
+      createdBy: actorLabel,
+    });
+    return jsonResponse({ ok: true, ...saved, sizeBytes: bytes.byteLength, sha256 });
+  }
+
+  // --- 5.4 Admin-only Endpoints ---
+  const adminAuth = await authAdmin(request, env);
+  if (!adminAuth.ok) return adminAuth.response;
+
+  if (subPath === "/devices/pair" && request.method === "POST") {
+    const body = await readJson(request, 8192);
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+    if (!isSafeId(deviceId)) return jsonResponse({ error: "Invalid deviceId" }, 400);
+    const label =
+      typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 64) : deviceId;
+    const scopes = Array.isArray(body.scopes)
+      ? (body.scopes.filter((s): s is string => typeof s === "string") as string[])
+      : ["control", "sync"];
+
+    const deviceToken = randomToken();
+    const hash = await sha256Base64Url(deviceToken);
+    const paired = await hub.pairDevice({ hash, deviceId, storeId, label, scopes });
+    return jsonResponse({ ok: true, deviceToken, ...paired });
+  }
+
+  if (subPath === "/devices" && request.method === "GET") {
+    return jsonResponse({ storeId, devices: await hub.listDevices(storeId) });
+  }
+
+  const revokeDevMatch = /^\/devices\/([^/]+)\/revoke$/.exec(subPath);
+  if (revokeDevMatch && request.method === "POST") {
+    const deviceId = decodeURIComponent(revokeDevMatch[1]!);
+    return jsonResponse({ ok: true, ...(await hub.revokeDeviceToken(deviceId)) });
+  }
+
+  const cmdListOrCreateMatch = /^\/devices\/([^/]+)\/commands$/.exec(subPath);
+  if (cmdListOrCreateMatch) {
+    const deviceId = decodeURIComponent(cmdListOrCreateMatch[1]!);
+    if (request.method === "GET") {
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      return jsonResponse({ commands: await hub.listCommands(deviceId, limit) });
+    }
+    if (request.method === "POST") {
+      const body = await readJson(request, 32_768);
+      const type = typeof body.type === "string" ? (body.type.trim() as DeviceCommandType) : null;
+      if (!type || !VALID_COMMAND_TYPES.has(type)) {
+        return jsonResponse({ error: "Unsupported command type" }, 400);
+      }
+      const payload =
+        typeof body.payload === "object" && body.payload !== null && !Array.isArray(body.payload)
+          ? (body.payload as JsonObject)
+          : {};
+      const safeOnly = body.forceImmediate === true ? false : true;
+      const res = await hub.enqueueCommand({
+        deviceId,
+        type,
+        payload,
+        safeOnly,
+        createdBy: adminAuth.principal.subject,
+      });
+      return jsonResponse({ ok: true, ...res });
+    }
+  }
+
+  const delProdMatch = /^\/products\/([^/]+)$/.exec(subPath);
+  if (delProdMatch && request.method === "DELETE") {
+    const barcode = decodeURIComponent(delProdMatch[1]!);
+    const ok = await hub.softDeleteProduct(barcode);
+    return ok ? jsonResponse({ ok: true }) : jsonResponse({ error: "Product not found" }, 404);
+  }
+
+  if (subPath === "/orders" && request.method === "GET") {
+    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
+    const sinceMs = url.searchParams.has("sinceMs") ? Number(url.searchParams.get("sinceMs")) : 0;
+    const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 200;
+    return jsonResponse(
+      await hub.queryOrders({
+        deviceId,
+        sinceMs: Number.isFinite(sinceMs) ? sinceMs : 0,
+        limit: Number.isFinite(limit) ? limit : 200,
+      }),
+    );
+  }
+
+  if (cfgMatch && request.method === "PUT") {
+    const deviceId = decodeURIComponent(cfgMatch[1]!);
+    const body = await readJson(request, 32_768);
+    const config =
+      typeof body.config === "object" && body.config !== null && !Array.isArray(body.config)
+        ? (body.config as JsonObject)
+        : null;
+    if (!config) return jsonResponse({ error: "Expected config object" }, 400);
+    const baseRev = typeof body.baseRev === "number" ? Math.trunc(body.baseRev) : undefined;
+    const force = body.force === true;
+    const res = await hub.updateDeviceConfig({ deviceId, config, baseRev, force });
+    return jsonResponse({ ok: res.status === 200, rev: res.rev, config: res.config }, res.status);
+  }
+
+  if (qrItemMatch && request.method === "PUT") {
+    const deviceId = decodeURIComponent(qrItemMatch[1]!);
+    const provider = decodeURIComponent(qrItemMatch[2]!).trim().toLowerCase();
+    if (!isSafeId(deviceId) || !isSafeId(provider)) {
+      return jsonResponse({ error: "Invalid deviceId or provider" }, 400);
+    }
+    const bytes = await readBytes(request, MAX_QR_BYTES);
+    if (bytes.byteLength === 0) return jsonResponse({ error: "Empty QR image" }, 400);
+    const sha256 = await sha256Hex(bytes);
+    const contentType = request.headers.get("Content-Type") || "image/png";
+    const r2Key = `stores/${sanitizeR2KeySegment(storeId)}/qrs/${sanitizeR2KeySegment(deviceId)}/${sanitizeR2KeySegment(provider)}`;
+
+    await R2ObjectHelper.put(env.R2_BUCKET, r2Key, bytes, {
+      contentType,
+      sha256Hex: sha256,
+      customMetadata: { storeId, deviceId, provider },
+    });
+    const res = await hub.upsertDeviceQrMeta({ deviceId, provider, r2Key, contentType, sha256 });
+    return jsonResponse({ ok: true, provider, sha256, ...res });
+  }
+
+  if (qrItemMatch && request.method === "DELETE") {
+    const deviceId = decodeURIComponent(qrItemMatch[1]!);
+    const provider = decodeURIComponent(qrItemMatch[2]!).trim().toLowerCase();
+    const res = await hub.deleteDeviceQrMeta(deviceId, provider);
+    if (res.deletedR2Key) {
+      await R2ObjectHelper.delete(env.R2_BUCKET, res.deletedR2Key);
+    }
+    return jsonResponse({ ok: true, deleted: res.deletedR2Key !== null, rev: res.rev });
+  }
+
+  if (backupUploadMatch && request.method === "GET") {
+    const deviceId = decodeURIComponent(backupUploadMatch[1]!);
+    return jsonResponse({ backups: await hub.listBackups(deviceId === "all" ? undefined : deviceId) });
+  }
+
+  const backupItemMatch = /^\/devices\/([^/]+)\/backups\/([^/]+)$/.exec(subPath);
+  if (backupItemMatch && request.method === "GET") {
+    const backupId = decodeURIComponent(backupItemMatch[2]!);
+    const meta = await hub.getBackupMeta(backupId);
+    if (!meta) return jsonResponse({ error: "Backup not found" }, 404);
+    if (url.searchParams.get("signedUrl") === "1") {
+      const secret = env.WORKER_SIGNING_SECRET?.trim();
+      if (!secret) return jsonResponse({ error: "WORKER_SIGNING_SECRET not configured" }, 503);
+      const signed = await signWorkerUrl({
+        url: `${url.origin}/api/signed/stores/${encodeURIComponent(storeId)}/backups/${encodeURIComponent(backupId)}`,
+        method: "GET",
+        secret,
+        expiresInSeconds: 600,
+        scope: `backup:${storeId}:${backupId}`,
+      });
+      return jsonResponse({ url: signed, sha256: meta.sha256, sizeBytes: meta.sizeBytes });
+    }
+    const resp = await R2ObjectHelper.getResponse(env.R2_BUCKET, meta.r2Key, {
+      downloadFilename: `${meta.deviceId}_${backupId}.db`,
+    });
+    return resp ?? jsonResponse({ error: "Backup missing in R2" }, 404);
+  }
+
+  if (subPath === "/ota/presign" && request.method === "POST") {
+    const body = await readJson(request, 8192);
+    const fileName = typeof body.fileName === "string" ? sanitizeR2KeySegment(body.fileName) : "";
+    const method = body.method === "GET" ? "GET" : "PUT";
+    if (!fileName) return jsonResponse({ error: "Missing fileName" }, 400);
+    if (
+      !env.R2_ACCOUNT_ID ||
+      !env.R2_BUCKET_NAME ||
+      !env.R2_ACCESS_KEY_ID ||
+      !env.R2_SECRET_ACCESS_KEY
+    ) {
+      return jsonResponse({ error: "R2 S3 presign credentials not configured" }, 503);
+    }
+    const key = `stores/${sanitizeR2KeySegment(storeId)}/ota/${fileName}`;
+    const presignedUrl = await createR2PresignedUrl({
+      accountId: env.R2_ACCOUNT_ID,
+      bucketName: env.R2_BUCKET_NAME,
+      key,
+      method,
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      expiresInSeconds: 900,
+    });
+    return jsonResponse({ ok: true, key, method, url: presignedUrl });
+  }
+
+  if (subPath === "/pitr/bookmark" && request.method === "POST") {
+    const body = await readJson(request, 4096).catch(() => ({} as Record<string, unknown>));
+    const ts = typeof body.timestampMs === "number" ? body.timestampMs : undefined;
+    const res = await hub.getPitrBookmark(ts);
+    return res.ok ? jsonResponse(res) : jsonResponse({ error: res.error }, res.status);
+  }
+
+  if (subPath === "/pitr/restore" && request.method === "POST") {
+    const body = await readJson(request, 4096);
+    const res = await hub.restorePitr({
+      bookmark: typeof body.bookmark === "string" ? body.bookmark : undefined,
+      timestampMs: typeof body.timestampMs === "number" ? body.timestampMs : undefined,
+    });
+    if (!res.ok) return jsonResponse({ error: res.error }, res.status);
+    if (res.shouldAbort) {
+      await hub.abortForRestore().catch(() => {});
+    }
+    return jsonResponse({
+      ok: true,
+      targetBookmark: res.targetBookmark,
+      undoBookmark: res.undoBookmark,
+    });
+  }
+
+  return jsonResponse({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = buildCorsOptions(env);
+    const preflight = handleCorsPreflight(request, cors);
+    if (preflight) return preflight;
+
+    try {
+      const response = await handleRequest(request, env);
+      // Do not wrap 101 WebSocket upgrades
+      if (response.status === 101) return response;
+      return withCors(request, response, cors);
+    } catch (error: unknown) {
+      if (error instanceof BodyTooLargeError) {
+        return withCors(request, jsonResponse({ error: error.message }, 413), cors);
+      }
+      if (error instanceof InvalidBodyError) {
+        return withCors(request, jsonResponse({ error: error.message }, 400), cors);
+      }
+      logger.error("unhandled_error", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return withCors(request, jsonResponse({ error: "Internal Server Error" }, 500), cors);
+    }
+  },
+};

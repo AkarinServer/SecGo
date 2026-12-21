@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:kiosk/models/order.dart';
 import 'package:kiosk/models/product.dart';
 import 'package:path/path.dart';
@@ -8,6 +10,10 @@ class DatabaseHelper {
   static Database? _database;
 
   DatabaseHelper._init();
+
+  static void setDatabaseForTesting(Database? db) {
+    _database = db;
+  }
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -21,7 +27,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -34,6 +40,8 @@ class DatabaseHelper {
         name TEXT NOT NULL,
         price REAL NOT NULL,
         last_updated INTEGER NOT NULL,
+        meta_updated_at INTEGER NOT NULL DEFAULT 0,
+        stock_updated_at INTEGER NOT NULL DEFAULT 0,
         brand TEXT,
         size TEXT,
         type TEXT,
@@ -123,9 +131,23 @@ class DatabaseHelper {
       );
       await _createAppMetaTable(db);
     }
+    if (oldVersion < 6) {
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN meta_updated_at INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN stock_updated_at INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'UPDATE products SET meta_updated_at = last_updated, stock_updated_at = last_updated',
+      );
+    }
   }
 
   Future<void> upsertProduct(Product product) async {
+    if (product.barcode.trim().isEmpty) {
+      throw ArgumentError('Product barcode cannot be empty');
+    }
     final db = await instance.database;
     await db.insert(
       'products',
@@ -140,14 +162,31 @@ class DatabaseHelper {
   }) async {
     final db = await instance.database;
     await db.transaction((txn) async {
+      final existingByBarcode = <String, Product>{};
+      if (!replace && products.isNotEmpty) {
+        final rows = await txn.query('products');
+        for (final row in rows) {
+          final existing = Product.fromJson(row);
+          if (existing.barcode.isNotEmpty) {
+            existingByBarcode[existing.barcode] = existing;
+          }
+        }
+      }
+
       final batch = txn.batch();
       if (replace) {
         batch.delete('products');
       }
       for (final product in products) {
+        if (product.barcode.trim().isEmpty) {
+          throw ArgumentError('Product barcode cannot be empty');
+        }
+        final toWrite = (!replace && existingByBarcode.containsKey(product.barcode))
+            ? Product.mergeFieldVersions(existingByBarcode[product.barcode]!, product)
+            : product;
         batch.insert(
           'products',
-          product.toJson(),
+          toWrite.toJson(),
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
@@ -178,6 +217,48 @@ class DatabaseHelper {
     return maps.map((json) => Product.fromJson(json)).toList();
   }
 
+  Future<int> getProductCount({bool includeDeleted = false}) async {
+    final db = await instance.database;
+    final res = await db.rawQuery(
+      includeDeleted
+          ? 'SELECT COUNT(*) AS cnt FROM products'
+          : 'SELECT COUNT(*) AS cnt FROM products WHERE deleted = 0',
+    );
+    return Sqflite.firstIntValue(res) ?? 0;
+  }
+
+  Future<int> getNoBarcodeProductCount() async {
+    final db = await instance.database;
+    final res = await db.rawQuery(
+      "SELECT COUNT(*) AS cnt FROM products WHERE deleted = 0 AND barcode LIKE 'NB-%'",
+    );
+    return Sqflite.firstIntValue(res) ?? 0;
+  }
+
+  Future<int> getTodayPaidOrderCount() async {
+    final summary = await getTodayPaidSummary();
+    return summary.count;
+  }
+
+  Future<({int count, double revenue})> getTodayPaidSummary() async {
+    final db = await instance.database;
+    final now = DateTime.now();
+    final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
+    final res = await db.rawQuery(
+      '''
+      SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS rev FROM orders
+      WHERE timestamp >= ?
+        AND status IN ('paid_alipay', 'paid_wechat', 'paid_manual')
+      ''',
+      [startOfDayMs],
+    );
+    if (res.isEmpty) return (count: 0, revenue: 0.0);
+    final row = res.first;
+    final cnt = (row['cnt'] as num?)?.toInt() ?? 0;
+    final rev = (row['rev'] as num?)?.toDouble() ?? 0.0;
+    return (count: cnt, revenue: rev);
+  }
+
   Future<List<Product>> searchProducts(String query) async {
     final db = await instance.database;
     final trimmed = query.trim();
@@ -196,23 +277,29 @@ class DatabaseHelper {
     await db.delete('products');
   }
 
+  Future<void> _decrementStockInTxn(Transaction txn, List<OrderItem> items) async {
+    if (items.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final item in items) {
+      if (item.quantity <= 0) continue;
+      await txn.rawUpdate(
+        '''
+        UPDATE products
+        SET stock = CASE WHEN stock - ? < 0 THEN 0 ELSE stock - ? END,
+            stock_updated_at = ?,
+            last_updated = CASE WHEN last_updated < ? THEN ? ELSE last_updated END
+        WHERE barcode = ? AND stock IS NOT NULL AND deleted = 0
+        ''',
+        [item.quantity, item.quantity, now, now, now, item.barcode],
+      );
+    }
+  }
+
   Future<void> decrementStockForOrderItems(List<OrderItem> items) async {
     if (items.isEmpty) return;
     final db = await instance.database;
     await db.transaction((txn) async {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      for (final item in items) {
-        if (item.quantity <= 0) continue;
-        await txn.rawUpdate(
-          '''
-          UPDATE products
-          SET stock = CASE WHEN stock - ? < 0 THEN 0 ELSE stock - ? END,
-              last_updated = ?
-          WHERE barcode = ? AND stock IS NOT NULL AND deleted = 0
-          ''',
-          [item.quantity, item.quantity, now, item.barcode],
-        );
-      }
+      await _decrementStockInTxn(txn, items);
     });
   }
 
@@ -231,6 +318,16 @@ class DatabaseHelper {
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  Future<void> deleteAppMetaKey(String key) async {
+    if (key.isEmpty) return;
+    final db = await instance.database;
+    await db.delete(
+      'app_meta',
+      where: 'key = ?',
+      whereArgs: [key],
+    );
   }
 
   Future<Map<String, String>> getAllAppMeta() async {
@@ -301,23 +398,36 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> markOrderManualConfirmed({
+  Future<bool> markOrderManualConfirmed({
     required String orderId,
     required int confirmedAtMs,
   }) async {
     final db = await instance.database;
-    await db.update(
-      'orders',
-      {
-        'status': OrderStatus.paidManual,
-        'manual_confirmed_at_ms': confirmedAtMs,
-      },
-      where: 'id = ?',
-      whereArgs: [orderId],
-    );
+    return await db.transaction((txn) async {
+      final rows = await txn.update(
+        'orders',
+        {
+          'status': OrderStatus.paidManual,
+          'manual_confirmed_at_ms': confirmedAtMs,
+        },
+        where: "id = ? AND status IN ('pending', 'timeout')",
+        whereArgs: [orderId],
+      );
+      if (rows != 1) return false;
+      final maps = await txn.query(
+        'orders',
+        where: 'id = ?',
+        whereArgs: [orderId],
+        limit: 1,
+      );
+      if (maps.isEmpty) return false;
+      final order = Order.fromMap(maps.first);
+      await _decrementStockInTxn(txn, order.items);
+      return true;
+    });
   }
 
-  Future<void> updateOrderAlipayMatch({
+  Future<bool> updateOrderAlipayMatch({
     required String orderId,
     required int checkoutTimeMs,
     required String matchedKey,
@@ -327,36 +437,65 @@ class DatabaseHelper {
     required int matchedParsedAmountFen,
   }) async {
     final db = await instance.database;
-    await db.update(
-      'orders',
-      {
-        'status': OrderStatus.paidAlipay,
-        'alipay_notify_checked_amount': 1,
-        'alipay_checkout_time_ms': checkoutTimeMs,
-        'alipay_matched_key': matchedKey,
-        'alipay_matched_post_time_ms': matchedPostTimeMs,
-        'alipay_matched_title': matchedTitle,
-        'alipay_matched_text': matchedText,
-        'alipay_matched_parsed_amount_fen': matchedParsedAmountFen,
-      },
-      where: 'id = ?',
-      whereArgs: [orderId],
-    );
+    return await db.transaction((txn) async {
+      final replay = await txn.query(
+        'orders',
+        columns: ['id'],
+        where:
+            'alipay_notify_checked_amount = 1 AND alipay_matched_key = ? AND alipay_matched_post_time_ms = ?',
+        whereArgs: [matchedKey, matchedPostTimeMs],
+        limit: 1,
+      );
+      if (replay.isNotEmpty) return false;
+
+      final rows = await txn.update(
+        'orders',
+        {
+          'status': OrderStatus.paidAlipay,
+          'alipay_notify_checked_amount': 1,
+          'alipay_checkout_time_ms': checkoutTimeMs,
+          'alipay_matched_key': matchedKey,
+          'alipay_matched_post_time_ms': matchedPostTimeMs,
+          'alipay_matched_title': matchedTitle,
+          'alipay_matched_text': matchedText,
+          'alipay_matched_parsed_amount_fen': matchedParsedAmountFen,
+        },
+        where: "id = ? AND status IN ('pending', 'timeout')",
+        whereArgs: [orderId],
+      );
+      if (rows != 1) return false;
+
+      final maps = await txn.query(
+        'orders',
+        where: 'id = ?',
+        whereArgs: [orderId],
+        limit: 1,
+      );
+      if (maps.isEmpty) return false;
+      final order = Order.fromMap(maps.first);
+      await _decrementStockInTxn(txn, order.items);
+      return true;
+    });
   }
 
-  Future<bool> isAlipayNotificationKeyAlreadyUsed(String key) async {
+  Future<bool> isAlipayNotificationKeyAlreadyUsed(
+    String key, {
+    int? postTimeMs,
+  }) async {
     final db = await instance.database;
     final result = await db.query(
       'orders',
       columns: ['id'],
-      where: 'alipay_notify_checked_amount = 1 AND alipay_matched_key = ?',
-      whereArgs: [key],
+      where: postTimeMs != null
+          ? 'alipay_notify_checked_amount = 1 AND alipay_matched_key = ? AND alipay_matched_post_time_ms = ?'
+          : 'alipay_notify_checked_amount = 1 AND alipay_matched_key = ?',
+      whereArgs: postTimeMs != null ? [key, postTimeMs] : [key],
       limit: 1,
     );
     return result.isNotEmpty;
   }
 
-  Future<void> updateOrderWechatMatch({
+  Future<bool> updateOrderWechatMatch({
     required String orderId,
     required int checkoutTimeMs,
     required String matchedKey,
@@ -366,45 +505,96 @@ class DatabaseHelper {
     required int matchedParsedAmountFen,
   }) async {
     final db = await instance.database;
-    await db.update(
-      'orders',
-      {
-        'status': OrderStatus.paidWechat,
-        'wechat_notify_checked_amount': 1,
-        'wechat_checkout_time_ms': checkoutTimeMs,
-        'wechat_matched_key': matchedKey,
-        'wechat_matched_post_time_ms': matchedPostTimeMs,
-        'wechat_matched_title': matchedTitle,
-        'wechat_matched_text': matchedText,
-        'wechat_matched_parsed_amount_fen': matchedParsedAmountFen,
-      },
-      where: 'id = ?',
-      whereArgs: [orderId],
-    );
+    return await db.transaction((txn) async {
+      final replay = await txn.query(
+        'orders',
+        columns: ['id'],
+        where:
+            'wechat_notify_checked_amount = 1 AND wechat_matched_key = ? AND wechat_matched_post_time_ms = ?',
+        whereArgs: [matchedKey, matchedPostTimeMs],
+        limit: 1,
+      );
+      if (replay.isNotEmpty) return false;
+
+      final rows = await txn.update(
+        'orders',
+        {
+          'status': OrderStatus.paidWechat,
+          'wechat_notify_checked_amount': 1,
+          'wechat_checkout_time_ms': checkoutTimeMs,
+          'wechat_matched_key': matchedKey,
+          'wechat_matched_post_time_ms': matchedPostTimeMs,
+          'wechat_matched_title': matchedTitle,
+          'wechat_matched_text': matchedText,
+          'wechat_matched_parsed_amount_fen': matchedParsedAmountFen,
+        },
+        where: "id = ? AND status IN ('pending', 'timeout')",
+        whereArgs: [orderId],
+      );
+      if (rows != 1) return false;
+
+      final maps = await txn.query(
+        'orders',
+        where: 'id = ?',
+        whereArgs: [orderId],
+        limit: 1,
+      );
+      if (maps.isEmpty) return false;
+      final order = Order.fromMap(maps.first);
+      await _decrementStockInTxn(txn, order.items);
+      return true;
+    });
   }
 
-  Future<bool> isWechatNotificationKeyAlreadyUsed(String key) async {
+  Future<bool> isWechatNotificationKeyAlreadyUsed(
+    String key, {
+    int? postTimeMs,
+  }) async {
     final db = await instance.database;
     final result = await db.query(
       'orders',
       columns: ['id'],
-      where: 'wechat_notify_checked_amount = 1 AND wechat_matched_key = ?',
-      whereArgs: [key],
+      where: postTimeMs != null
+          ? 'wechat_notify_checked_amount = 1 AND wechat_matched_key = ? AND wechat_matched_post_time_ms = ?'
+          : 'wechat_notify_checked_amount = 1 AND wechat_matched_key = ?',
+      whereArgs: postTimeMs != null ? [key, postTimeMs] : [key],
       limit: 1,
     );
     return result.isNotEmpty;
   }
 
-  // Restore Logic: Transactional, column-safe products restore + optional app_meta (QRs & store config)
+  // Restore Logic: Integrity-checked, pre-snapshot, transactional products + app_meta restore
   Future<Map<String, String>> restoreProductsFromBackup(String backupPath) async {
     final db = await instance.database;
     final escapedPath = backupPath.replaceAll("'", "''");
     var attached = false;
     final restoredMeta = <String, String>{};
 
+    // Create a pre-restore snapshot on disk when operating on a real file DB
+    try {
+      final dbFilePath = db.path;
+      if (dbFilePath.isNotEmpty && dbFilePath != ':memory:') {
+        final dbFile = File(dbFilePath);
+        if (await dbFile.exists()) {
+          final snapshotPath = join(
+            dirname(dbFilePath),
+            'kiosk_pre_restore_${DateTime.now().millisecondsSinceEpoch}.db',
+          );
+          await dbFile.copy(snapshotPath);
+        }
+      }
+    } catch (_) {}
+
     try {
       await db.execute("ATTACH DATABASE '$escapedPath' AS backup_db");
       attached = true;
+
+      final integrityRows = await db.rawQuery('PRAGMA backup_db.integrity_check');
+      final integrityOk = integrityRows.isNotEmpty &&
+          integrityRows.first.values.first?.toString().toLowerCase() == 'ok';
+      if (!integrityOk) {
+        throw Exception('Backup database failed integrity_check');
+      }
 
       final tables = await db.rawQuery(
         "SELECT name FROM backup_db.sqlite_master WHERE type='table' AND name='products'",
@@ -420,11 +610,14 @@ class DatabaseHelper {
       final commonCols = localCols.intersection(backupCols).toList();
       if (!commonCols.contains('barcode') ||
           !commonCols.contains('name') ||
-          !commonCols.contains('price')) {
+          !commonCols.contains('price') ||
+          !commonCols.contains('last_updated')) {
         throw Exception('Backup products table missing required columns');
       }
 
       final colList = commonCols.join(', ');
+      final hasMetaTs = commonCols.contains('meta_updated_at');
+      final hasStockTs = commonCols.contains('stock_updated_at');
 
       final metaTables = await db.rawQuery(
         "SELECT name FROM backup_db.sqlite_master WHERE type='table' AND name='app_meta'",
@@ -433,9 +626,17 @@ class DatabaseHelper {
 
       await db.transaction((txn) async {
         await txn.execute('DELETE FROM products');
-        await txn.execute('INSERT INTO products ($colList) SELECT $colList FROM backup_db.products');
+        await txn.execute(
+          "INSERT INTO products ($colList) SELECT $colList FROM backup_db.products WHERE TRIM(barcode) <> ''",
+        );
+        if (!hasMetaTs || !hasStockTs) {
+          await txn.execute(
+            'UPDATE products SET meta_updated_at = last_updated, stock_updated_at = last_updated',
+          );
+        }
 
         if (hasMetaTable) {
+          await txn.execute('DELETE FROM app_meta');
           final rows = await txn.rawQuery('SELECT key, value FROM backup_db.app_meta');
           final batch = txn.batch();
           for (final row in rows) {

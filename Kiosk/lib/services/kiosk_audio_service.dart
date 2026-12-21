@@ -19,6 +19,24 @@ class KioskAudioService {
     }
   }
 
+  Future<bool> isTtsReady() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isTtsReady') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> hasExternalHidKeyboard() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hasExternalHidKeyboard') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> playScanSuccess() async {
     if (!Platform.isAndroid || !_enabled) return;
     try {
@@ -31,7 +49,7 @@ class KioskAudioService {
     try {
       await _channel.invokeMethod('playScanError');
       if (speakHint) {
-        await _channel.invokeMethod('speak', {'text': '未找到该商品'});
+        await _channel.invokeMethod<bool>('speak', {'text': '未找到该商品'});
       }
     } catch (_) {}
   }
@@ -40,7 +58,7 @@ class KioskAudioService {
     if (!Platform.isAndroid || !_enabled) return;
     final formatted = amount.toStringAsFixed(2);
     try {
-      await _channel.invokeMethod('speak', {'text': '请扫码支付 $formatted 元'});
+      await _channel.invokeMethod<bool>('speak', {'text': '请扫码支付 $formatted 元'});
     } catch (_) {}
   }
 
@@ -48,7 +66,7 @@ class KioskAudioService {
     if (!Platform.isAndroid || !_enabled) return;
     try {
       await _channel.invokeMethod('playPaymentSuccess');
-      await _channel.invokeMethod('speak', {'text': '支付成功，谢谢惠顾'});
+      await _channel.invokeMethod<bool>('speak', {'text': '支付成功，谢谢惠顾'});
     } catch (_) {}
   }
 }

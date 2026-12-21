@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:kiosk/db/database_helper.dart';
+import 'package:kiosk/services/settings_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -178,9 +179,26 @@ class OtaSupervisorService {
     }
   }
 
+  Future<bool> rebootDevice({bool forceImmediate = false}) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _method.invokeMethod<bool>('rebootDevice', {
+            'forceImmediate': forceImmediate,
+          }) ??
+          false;
+    } catch (e) {
+      debugPrint('rebootDevice error: $e');
+      return false;
+    }
+  }
+
   Future<bool> confirmSystemOta({bool bypassPowerCheck = false}) async {
     if (!Platform.isAndroid) return false;
-    await createPreOtaDbSnapshot();
+    final snapshotOk = await createPreOtaDbSnapshot();
+    if (!snapshotOk) {
+      debugPrint('confirmSystemOta aborted: pre-OTA DB snapshot failed');
+      return false;
+    }
     try {
       return await _method.invokeMethod<bool>('confirmSystemOta', {
             'bypassPowerCheck': bypassPowerCheck,
@@ -222,7 +240,11 @@ class OtaSupervisorService {
   }) async {
     if (!Platform.isAndroid) return false;
     if (target == 'kiosk') {
-      await createPreOtaDbSnapshot();
+      final snapshotOk = await createPreOtaDbSnapshot();
+      if (!snapshotOk) {
+        debugPrint('pushLocalPackage aborted: pre-OTA DB snapshot failed');
+        return false;
+      }
     }
     try {
       return await _method.invokeMethod<bool>('pushLocalPackage', {
@@ -265,8 +287,26 @@ class OtaSupervisorService {
     };
   }
 
-  Future<void> createPreOtaDbSnapshot() async {
+  Future<bool> reportDbBackupResult(bool success) async {
+    if (!Platform.isAndroid) return false;
     try {
+      return await _method.invokeMethod<bool>('reportDbBackupResult', {
+            'success': success,
+          }) ??
+          false;
+    } catch (e) {
+      debugPrint('reportDbBackupResult error: $e');
+      return false;
+    }
+  }
+
+  Future<bool> createPreOtaDbSnapshot() async {
+    try {
+      // Always mirror payment QRs and store config into SQLite before snapshotting.
+      try {
+        await SettingsService().mirrorToDatabase();
+      } catch (_) {}
+
       final dbPath = await getDatabasesPath();
       final backupFile = File(p.join(dbPath, 'kiosk_pre_ota_backup.db'));
       if (await backupFile.exists()) {
@@ -282,9 +322,42 @@ class OtaSupervisorService {
           await mainDb.copy(backupFile.path);
         }
       }
-      debugPrint('Created pre-OTA DB snapshot at ${backupFile.path}');
+
+      // Maintain 7-day rolling cold backups under auto_backups/ to protect against sudden power loss.
+      final ok = await backupFile.exists() && await backupFile.length() > 0;
+      if (ok) {
+        final rollingDir = Directory(p.join(dbPath, 'auto_backups'));
+        if (!await rollingDir.exists()) {
+          await rollingDir.create(recursive: true);
+        }
+        final now = DateTime.now();
+        String two(int n) => n.toString().padLeft(2, '0');
+        final stamp =
+            '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+        final rollingFile = File(p.join(rollingDir.path, 'kiosk_$stamp.db'));
+        await backupFile.copy(rollingFile.path);
+
+        final existing = rollingDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.db'))
+            .toList()
+          ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+        if (existing.length > 7) {
+          for (final stale in existing.skip(7)) {
+            try {
+              await stale.delete();
+            } catch (_) {}
+          }
+        }
+        debugPrint('Created DB snapshot at ${backupFile.path} (rolling retention: 7)');
+      } else {
+        debugPrint('createPreOtaDbSnapshot produced empty or missing file');
+      }
+      return ok;
     } catch (e) {
       debugPrint('createPreOtaDbSnapshot failed: $e');
+      return false;
     }
   }
 
@@ -334,7 +407,10 @@ class OtaSupervisorService {
         unawaited(sendHeartbeatNow());
         break;
       case 'request_db_backup':
-        unawaited(createPreOtaDbSnapshot());
+        unawaited(() async {
+          final ok = await createPreOtaDbSnapshot();
+          await reportDbBackupResult(ok);
+        }());
         break;
     }
   }

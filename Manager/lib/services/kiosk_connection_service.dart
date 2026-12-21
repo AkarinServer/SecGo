@@ -22,21 +22,35 @@ class KioskConnectionService extends ChangeNotifier {
   
   List<Kiosk> _kiosks = [];
   Map<int, bool> _connectionStatus = {};
+  int? _activeKioskId;
   Timer? _monitorTimer;
   bool _isChecking = false;
+  int _lastAutoDiscoveryMs = 0;
 
   List<Kiosk> get kiosks => _kiosks;
+  int? get activeKioskId => connectedKiosk?.id ?? _activeKioskId;
   bool get hasConnectedKiosk => _connectionStatus.values.any((connected) => connected);
   Kiosk? get connectedKiosk {
-    final entry = _connectionStatus.entries.firstWhere(
-      (e) => e.value, 
-      orElse: () => const MapEntry(-1, false)
-    );
-    if (entry.value) {
-      return _kiosks.firstWhere((k) => k.id == entry.key);
+    if (_activeKioskId != null && (_connectionStatus[_activeKioskId] ?? false)) {
+      for (final k in _kiosks) {
+        if (k.id == _activeKioskId) return k;
+      }
     }
-    return null;
+    final onlineKiosks = _kiosks
+        .where((k) => k.id != null && (_connectionStatus[k.id!] ?? false))
+        .toList();
+    if (onlineKiosks.isEmpty) return null;
+    onlineKiosks.sort((a, b) => (b.lastSynced ?? 0).compareTo(a.lastSynced ?? 0));
+    return onlineKiosks.first;
   }
+
+  void selectKiosk(int id) {
+    if (_activeKioskId == id) return;
+    _activeKioskId = id;
+    notifyListeners();
+  }
+
+  bool isActiveKiosk(int id) => connectedKiosk?.id == id;
 
   void startMonitoring() {
     _refreshConnections();
@@ -57,6 +71,7 @@ class KioskConnectionService extends ChangeNotifier {
       if (kiosks.isEmpty) {
         _kiosks = [];
         _connectionStatus = {};
+        _activeKioskId = null;
         notifyListeners();
         return;
       }
@@ -70,18 +85,79 @@ class KioskConnectionService extends ChangeNotifier {
 
       final statusMap = Map.fromEntries(results);
 
-      // Enforce single connection
-      final connectedIds = statusMap.entries.where((e) => e.value).map((e) => e.key).toList();
-      if (connectedIds.length > 1) {
-        // Sort by last synced
-        connectedIds.sort((a, b) {
-          final kioskA = kiosks.firstWhere((k) => k.id == a);
-          final kioskB = kiosks.firstWhere((k) => k.id == b);
-          return (kioskB.lastSynced ?? 0).compareTo(kioskA.lastSynced ?? 0);
-        });
-        // Keep first
-        for (var i = 1; i < connectedIds.length; i++) {
-          statusMap[connectedIds[i]] = false;
+      // DHCP IP Auto-Reconnect: if any paired kiosk with deviceId went offline,
+      // probe LAN via UDP broadcast (at most once every 20s) and migrate its IP/port.
+      final offlineWithDeviceId = kiosks
+          .where((k) =>
+              k.id != null &&
+              !(statusMap[k.id!] ?? false) &&
+              k.deviceId != null &&
+              k.deviceId!.isNotEmpty)
+          .toList();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (offlineWithDeviceId.isNotEmpty && (nowMs - _lastAutoDiscoveryMs) >= 20000) {
+        _lastAutoDiscoveryMs = nowMs;
+        try {
+          final discovered = await _kioskService.discoverLanKiosks(
+            timeout: const Duration(milliseconds: 1400),
+          );
+          if (discovered.isNotEmpty) {
+            final byDeviceId = <String, DiscoveredKiosk>{
+              for (final d in discovered)
+                if (d.deviceId != null && d.deviceId!.isNotEmpty) d.deviceId!: d,
+            };
+            for (var i = 0; i < kiosks.length; i++) {
+              final kiosk = kiosks[i];
+              if (kiosk.id == null || (statusMap[kiosk.id!] ?? false)) continue;
+              final devId = kiosk.deviceId;
+              if (devId == null || !byDeviceId.containsKey(devId)) continue;
+              final match = byDeviceId[devId]!;
+              if (match.ip == kiosk.ip && match.port == kiosk.port) continue;
+
+              final verified = await _kioskService.fetchDeviceId(
+                match.ip,
+                match.port,
+                kiosk.pin,
+              );
+              if (verified == devId) {
+                final migrated = Kiosk(
+                  id: kiosk.id,
+                  ip: match.ip,
+                  port: match.port,
+                  pin: kiosk.pin,
+                  name: (match.storeName != null && match.storeName!.isNotEmpty)
+                      ? match.storeName
+                      : kiosk.name,
+                  lastSynced: kiosk.lastSynced,
+                  deviceId: devId,
+                );
+                await DatabaseHelper.instance.updateKiosk(migrated);
+                kiosks[i] = migrated;
+                statusMap[kiosk.id!] = true;
+                debugPrint(
+                  'KioskConnectionService auto-migrated kiosk ${kiosk.id} ($devId) IP ${kiosk.ip}:${kiosk.port} -> ${match.ip}:${match.port}',
+                );
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('KioskConnectionService DHCP auto-reconnect error: $e');
+        }
+      }
+
+      // Keep active selection if still online, otherwise fall back to most recently synced online kiosk.
+      if (_activeKioskId == null || !(statusMap[_activeKioskId] ?? false)) {
+        final connectedIds = statusMap.entries
+            .where((e) => e.value)
+            .map((e) => e.key)
+            .toList();
+        if (connectedIds.isNotEmpty) {
+          connectedIds.sort((a, b) {
+            final kioskA = kiosks.firstWhere((k) => k.id == a);
+            final kioskB = kiosks.firstWhere((k) => k.id == b);
+            return (kioskB.lastSynced ?? 0).compareTo(kioskA.lastSynced ?? 0);
+          });
+          _activeKioskId = connectedIds.first;
         }
       }
 

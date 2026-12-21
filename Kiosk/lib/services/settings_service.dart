@@ -25,6 +25,24 @@ class KioskScanMode {
   }
 }
 
+class KioskThemeMode {
+  static const String light = 'light';
+  static const String dark = 'dark';
+  static const String system = 'system';
+
+  static String normalize(String? raw) {
+    switch (raw?.trim().toLowerCase()) {
+      case dark:
+        return dark;
+      case system:
+        return system;
+      case light:
+      default:
+        return light;
+    }
+  }
+}
+
 class SettingsService {
   static const String _pinKey = 'admin_pin';
   static const String _deviceIdKey = 'device_id';
@@ -42,6 +60,14 @@ class SettingsService {
   static const String _bagPriceKey = 'bag_price';
   static const String _idleTimeoutMinutesKey = 'idle_timeout_minutes';
   static const String _backgroundServerEnabledKey = 'background_server_enabled';
+  static const String _themeModeKey = 'theme_mode';
+  static const String _standbyDimEnabledKey = 'standby_dim_enabled';
+  static const String _cloudEnabledKey = 'cloud_enabled';
+  static const String _cloudBaseUrlKey = 'cloud_base_url';
+  static const String _cloudStoreIdKey = 'cloud_store_id';
+  static const String _cloudDeviceTokenKey = 'cloud_device_token';
+  static const String _cloudConfigRevKey = 'cloud_config_rev';
+  static const String _cloudQrRevKey = 'cloud_qr_rev';
 
   static SharedPreferences? _prefs;
   static final ValueNotifier<int> configVersion = ValueNotifier<int>(0);
@@ -191,6 +217,96 @@ class SettingsService {
     _notifyChanged();
   }
 
+  String getThemeMode() {
+    return KioskThemeMode.normalize(_store.getString(_themeModeKey));
+  }
+
+  Future<void> setThemeMode(String mode) async {
+    await _store.setString(_themeModeKey, KioskThemeMode.normalize(mode));
+    _notifyChanged();
+    unawaited(mirrorToDatabase());
+  }
+
+  bool isStandbyDimEnabled() {
+    return _store.getBool(_standbyDimEnabledKey) ?? true;
+  }
+
+  Future<void> setStandbyDimEnabled(bool enabled) async {
+    await _store.setBool(_standbyDimEnabledKey, enabled);
+    _notifyChanged();
+    unawaited(mirrorToDatabase());
+  }
+
+  // ==================== CloudServer Pairing Settings ====================
+
+  bool isCloudEnabled() => _store.getBool(_cloudEnabledKey) ?? false;
+
+  String getCloudBaseUrl() =>
+      (_store.getString(_cloudBaseUrlKey) ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+
+  String getCloudStoreId() {
+    final v = _store.getString(_cloudStoreIdKey)?.trim();
+    return (v == null || v.isEmpty) ? 'default' : v;
+  }
+
+  String getCloudDeviceToken() => (_store.getString(_cloudDeviceTokenKey) ?? '').trim();
+
+  int getCloudConfigRev() => _store.getInt(_cloudConfigRevKey) ?? 0;
+
+  Future<void> setCloudConfigRev(int rev) async {
+    await _store.setInt(_cloudConfigRevKey, rev);
+  }
+
+  int getCloudQrRev() => _store.getInt(_cloudQrRevKey) ?? 0;
+
+  Future<void> setCloudQrRev(int rev) async {
+    await _store.setInt(_cloudQrRevKey, rev);
+  }
+
+  bool isCloudConfigured() {
+    final base = getCloudBaseUrl();
+    final token = getCloudDeviceToken();
+    return isCloudEnabled() &&
+        (base.startsWith('http://') || base.startsWith('https://')) &&
+        token.isNotEmpty;
+  }
+
+  Future<void> saveCloudPairing({
+    required bool enabled,
+    required String baseUrl,
+    required String storeId,
+    String? deviceToken,
+  }) async {
+    final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanStore = storeId.trim().isEmpty ? 'default' : storeId.trim();
+    await _store.setBool(_cloudEnabledKey, enabled);
+    await _store.setString(_cloudBaseUrlKey, cleanBase);
+    await _store.setString(_cloudStoreIdKey, cleanStore);
+    if (deviceToken != null && deviceToken.trim().isNotEmpty) {
+      await _store.setString(_cloudDeviceTokenKey, deviceToken.trim());
+    }
+    _notifyChanged();
+  }
+
+  Future<void> clearCloudPairing() async {
+    await _store.setBool(_cloudEnabledKey, false);
+    await _store.remove(_cloudDeviceTokenKey);
+    _notifyChanged();
+  }
+
+  Map<String, dynamic> exportCloudConfigPublic() {
+    return {
+      'enabled': isCloudEnabled(),
+      'configured': isCloudConfigured(),
+      'baseUrl': getCloudBaseUrl(),
+      'storeId': getCloudStoreId(),
+      'deviceId': getDeviceId(),
+      'hasToken': getCloudDeviceToken().isNotEmpty,
+      'configRev': getCloudConfigRev(),
+      'qrRev': getCloudQrRev(),
+    };
+  }
+
   String? getPaymentQr() {
     final qrs = getPaymentQrs();
     if (qrs.isEmpty) return _store.getString(_paymentQrKey);
@@ -206,7 +322,7 @@ class SettingsService {
     unawaited(mirrorToDatabase());
   }
 
-  Map<String, String> getPaymentQrs() {
+  Map<String, String> _readStructuredPaymentQrs() {
     final raw = _store.getString(_paymentQrsKey);
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -224,6 +340,12 @@ class SettingsService {
         }
       } catch (_) {}
     }
+    return {};
+  }
+
+  Map<String, String> getPaymentQrs() {
+    final structured = _readStructuredPaymentQrs();
+    if (structured.isNotEmpty) return structured;
     final legacy = _store.getString(_paymentQrKey);
     if (legacy != null && legacy.isNotEmpty) {
       return {'default': legacy};
@@ -234,11 +356,34 @@ class SettingsService {
   Future<void> setPaymentQrForProvider(String provider, String base64) async {
     final key = provider.trim().toLowerCase();
     if (key.isEmpty) return;
-    final current = getPaymentQrs();
+    final current = _readStructuredPaymentQrs();
     current[key] = base64;
     await _store.setString(_paymentQrsKey, jsonEncode(current));
+    if (key != 'default') {
+      await _store.remove(_paymentQrKey);
+    }
     _notifyChanged();
     unawaited(mirrorToDatabase());
+  }
+
+  Future<bool> removePaymentQrForProvider(String provider) async {
+    final key = provider.trim().toLowerCase();
+    if (key.isEmpty) return false;
+    final current = getPaymentQrs();
+    final removed = current.remove(key) != null;
+    if (!removed) return false;
+    if (current.isEmpty) {
+      await _store.remove(_paymentQrsKey);
+      await _store.remove(_paymentQrKey);
+    } else {
+      await _store.setString(_paymentQrsKey, jsonEncode(current));
+      if (key == 'default') {
+        await _store.remove(_paymentQrKey);
+      }
+    }
+    _notifyChanged();
+    unawaited(mirrorToDatabase());
+    return true;
   }
 
   String? getDeviceId() {
@@ -314,6 +459,10 @@ class SettingsService {
       'bagPrice': getBagPrice(),
       'idleTimeoutMinutes': getIdleTimeoutMinutes(),
       'backgroundServerEnabled': isBackgroundServerEnabled(),
+      'themeMode': getThemeMode(),
+      'standbyDimEnabled': isStandbyDimEnabled(),
+      'homeAppPackage': getHomeAppPackage(),
+      'homeAppLabel': getHomeAppLabel(),
     };
   }
 
@@ -369,6 +518,35 @@ class SettingsService {
         config['backgroundServerEnabled'] as bool,
       );
     }
+    if (config.containsKey('themeMode')) {
+      await _store.setString(
+        _themeModeKey,
+        KioskThemeMode.normalize(config['themeMode']?.toString()),
+      );
+    }
+    if (config['standbyDimEnabled'] is bool) {
+      await _store.setBool(
+        _standbyDimEnabledKey,
+        config['standbyDimEnabled'] as bool,
+      );
+    }
+    if (config.containsKey('homeAppPackage')) {
+      final pkg = config['homeAppPackage']?.toString().trim() ?? '';
+      if (pkg.isEmpty) {
+        await _store.remove(_homeAppPackageKey);
+        await _store.remove(_homeAppLabelKey);
+      } else {
+        await _store.setString(_homeAppPackageKey, pkg);
+        if (config.containsKey('homeAppLabel')) {
+          final lbl = config['homeAppLabel']?.toString().trim() ?? '';
+          if (lbl.isEmpty) {
+            await _store.setString(_homeAppLabelKey, pkg);
+          } else {
+            await _store.setString(_homeAppLabelKey, lbl);
+          }
+        }
+      }
+    }
     _notifyChanged();
     await mirrorToDatabase();
   }
@@ -382,8 +560,11 @@ class SettingsService {
       final qrs = getPaymentQrs();
       if (qrs.isNotEmpty) {
         entries['payment_qrs_json'] = jsonEncode(qrs);
+        await DatabaseHelper.instance.saveAppMeta(entries);
+      } else {
+        await DatabaseHelper.instance.saveAppMeta(entries);
+        await DatabaseHelper.instance.deleteAppMetaKey('payment_qrs_json');
       }
-      await DatabaseHelper.instance.saveAppMeta(entries);
     } catch (e) {
       debugPrint('SettingsService mirrorToDatabase skipped: $e');
     }
@@ -392,13 +573,20 @@ class SettingsService {
   Future<void> restoreFromAppMeta(Map<String, String> meta) async {
     if (_prefs == null || meta.isEmpty) return;
     final qrRaw = meta['payment_qrs_json'];
+    var restoredQrs = false;
     if (qrRaw != null && qrRaw.isNotEmpty) {
       try {
         final decoded = jsonDecode(qrRaw);
         if (decoded is Map && decoded.isNotEmpty) {
           await _store.setString(_paymentQrsKey, qrRaw);
+          await _store.remove(_paymentQrKey);
+          restoredQrs = true;
         }
       } catch (_) {}
+    }
+    if (!restoredQrs) {
+      await _store.remove(_paymentQrsKey);
+      await _store.remove(_paymentQrKey);
     }
     final cfgRaw = meta['store_config_json'];
     if (cfgRaw != null && cfgRaw.isNotEmpty) {
