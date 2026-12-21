@@ -13,6 +13,8 @@ import 'package:manager/services/cloud_auth_service.dart';
 import 'package:manager/services/csv_download_helper.dart';
 import 'package:manager/services/product_csv_service.dart';
 import 'package:manager/services/web_oidc_helper.dart';
+import 'package:manager/theme/manager_theme.dart';
+import 'package:manager/widgets/manager_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -1909,67 +1911,95 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
       return _buildSignInScaffold(context);
     }
 
+    final p = ManagerPalette.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 900;
     const destinations = [
-      (icon: Icons.devices, label: '终端与远控'),
-      (icon: Icons.inventory_2_outlined, label: '商品库'),
-      (icon: Icons.receipt_long_outlined, label: '订单营收'),
-      (icon: Icons.tune, label: '配置与收款码'),
-      (icon: Icons.backup_outlined, label: '备份与时光机'),
+      (icon: Icons.devices_outlined, activeIcon: Icons.devices, label: '终端与远控'),
+      (icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2, label: '商品库'),
+      (icon: Icons.receipt_long_outlined, activeIcon: Icons.receipt_long, label: '订单营收'),
+      (icon: Icons.tune_outlined, activeIcon: Icons.tune, label: '配置与收款码'),
+      (icon: Icons.backup_outlined, activeIcon: Icons.backup, label: '备份与时光机'),
     ];
 
-    final body = _buildActiveTabBody(context);
+    final body = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1240),
+        child: _buildActiveTabBody(context),
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: isWide ? 20 : 12,
         title: Row(
           children: [
-            const Icon(Icons.cloud_done_outlined, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'SecGo Cloud · ${_auth.storeId}',
-                overflow: TextOverflow.ellipsis,
+            ManagerBrandMark(
+              title: 'SecGo',
+              badge: isWide ? 'Cloud' : null,
+            ),
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: _showSwitchStoreDialog,
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: p.subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.line),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.store_mall_directory_outlined, size: 15, color: p.ink2),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 120),
+                      child: Text(
+                        _auth.storeId,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.ink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: p.ink3),
+                  ],
+                ),
               ),
             ),
           ],
         ),
         actions: [
-          ActionChip(
-            avatar: Icon(
-              _wsConnected ? Icons.bolt : Icons.sync_disabled,
-              size: 16,
-              color: _wsConnected ? Colors.green : Colors.orange,
-            ),
-            label: Text(
-              _wsConnected ? 'WS 实时' : 'WS 离线 · 重连',
-              style: const TextStyle(fontSize: 12),
-            ),
-            onPressed: () {
+          ManagerStatusPill(
+            label: _wsConnected ? 'WS 实时' : 'WS 离线',
+            color: _wsConnected ? p.ok : p.warn,
+            backgroundColor: _wsConnected ? p.okTint : p.warnTint,
+            showDot: true,
+            onTap: () {
               _wsReconnectAttempts = 0;
               unawaited(_connectWebSocket());
               _toast('正在重新建立实时连接...');
             },
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
+          const ManagerThemeToggleButton(),
           IconButton(
             tooltip: '安全与权限（白名单 / 活跃会话）',
             icon: const Icon(Icons.admin_panel_settings_outlined),
             onPressed: _showSecurityDialog,
           ),
           IconButton(
-            tooltip: '切换 / 新建门店',
-            icon: const Icon(Icons.store_mall_directory_outlined),
-            onPressed: _showSwitchStoreDialog,
-          ),
-          IconButton(
             tooltip: '刷新数据',
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded),
             onPressed: () => _refreshAll(),
           ),
           IconButton(
             tooltip: '退出云端登录',
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
             onPressed: () async {
               final ok = await _confirmAction(
                 title: '退出云端登录',
@@ -1979,6 +2009,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
               if (ok) await _auth.signOut();
             },
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: isWide
@@ -1987,10 +2018,15 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                 NavigationRail(
                   selectedIndex: _tabIndex,
                   labelType: NavigationRailLabelType.all,
+                  minWidth: 88,
                   onDestinationSelected: (i) => setState(() => _tabIndex = i),
                   destinations: [
                     for (final d in destinations)
-                      NavigationRailDestination(icon: Icon(d.icon), label: Text(d.label)),
+                      NavigationRailDestination(
+                        icon: Icon(d.icon),
+                        selectedIcon: Icon(d.activeIcon),
+                        label: Text(d.label),
+                      ),
                   ],
                 ),
                 const VerticalDivider(width: 1),
@@ -2000,65 +2036,131 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
           : body,
       bottomNavigationBar: isWide
           ? null
-          : NavigationBar(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: (i) => setState(() => _tabIndex = i),
-              destinations: [
-                for (final d in destinations)
-                  NavigationDestination(icon: Icon(d.icon), label: d.label),
-              ],
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.line)),
+              ),
+              child: NavigationBar(
+                selectedIndex: _tabIndex,
+                onDestinationSelected: (i) => setState(() => _tabIndex = i),
+                destinations: [
+                  for (final d in destinations)
+                    NavigationDestination(
+                      icon: Icon(d.icon),
+                      selectedIcon: Icon(d.activeIcon),
+                      label: d.label,
+                    ),
+                ],
+              ),
             ),
     );
   }
 
   Widget _buildSignInScaffold(BuildContext context) {
-    final theme = Theme.of(context);
+    final p = ManagerPalette.of(context);
     return Scaffold(
-      appBar: widget.isRootWebMode ? null : AppBar(title: const Text('登录 SecGo 云端')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Icon(Icons.storefront_outlined, size: 56, color: theme.colorScheme.primary),
-                const SizedBox(height: 16),
-                Text(
-                  'SecGo',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+      appBar: widget.isRootWebMode
+          ? null
+          : AppBar(
+              title: const ManagerBrandMark(title: 'SecGo', badge: 'Cloud'),
+              actions: const [ManagerThemeToggleButton()],
+            ),
+      body: Stack(
+        children: [
+          if (widget.isRootWebMode)
+            const Positioned(
+              top: 16,
+              right: 16,
+              child: ManagerThemeToggleButton(),
+            ),
+          Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: ManagerSurfaceCard(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Center(
+                        child: ManagerBrandMark(
+                          title: 'SecGo',
+                          badge: 'Cloud',
+                          iconSize: 40,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        '门店自助收银云端控制台',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '使用已授权的管理员账号登录，管理多门店终端、商品库存与实时营收。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: p.ink2, fontSize: 12.5, height: 1.5),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ManagerStatusPill(
+                            label: '零配置入网',
+                            color: p.brand,
+                            backgroundColor: p.brandTint,
+                          ),
+                          ManagerStatusPill(
+                            label: 'WS 实时远控',
+                            color: p.ok,
+                            backgroundColor: p.okTint,
+                          ),
+                          ManagerStatusPill(
+                            label: '30天时光机',
+                            color: p.info,
+                            backgroundColor: p.infoTint,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                        onPressed: _signingIn ? null : () => _signInWithProvider('google'),
+                        icon: const Icon(Icons.g_mobiledata, size: 26),
+                        label: const Text('使用 Google 账号登录'),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                        onPressed: _signingIn ? null : () => _signInWithProvider('microsoft'),
+                        icon: const Icon(Icons.window_rounded, size: 19),
+                        label: const Text('使用 Microsoft 账号登录'),
+                      ),
+                      if (_signingIn) ...[
+                        const SizedBox(height: 18),
+                        const Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2.2),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  '使用管理员账号登录云端控制台',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
-                ),
-                const SizedBox(height: 28),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  onPressed: _signingIn ? null : () => _signInWithProvider('google'),
-                  icon: const Icon(Icons.g_mobiledata, size: 28),
-                  label: const Text('使用 Google 登录'),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                  onPressed: _signingIn ? null : () => _signInWithProvider('microsoft'),
-                  icon: const Icon(Icons.window, size: 20),
-                  label: const Text('使用 Microsoft 登录'),
-                ),
-                if (_signingIn) ...[
-                  const SizedBox(height: 20),
-                  const Center(child: CircularProgressIndicator()),
-                ],
-              ],
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -2092,32 +2194,69 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   // ==================== Tab 0: Fleet & Remote Control ====================
 
   Widget _buildFleetTab(BuildContext context) {
+    final p = ManagerPalette.of(context);
     final selectedDevice = _devices.where((d) => d.deviceId == _selectedDeviceId).firstOrNull;
     final dtFmt = DateFormat('MM-dd HH:mm:ss');
+    final onlineCount = _devices.where((d) => d.online).length;
+    final wsCount = _devices.where((d) => d.wsConnected).length;
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       children: [
-        Row(
+        GridView.count(
+          crossAxisCount: isWide ? 4 : 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: isWide ? 2.5 : 2.1,
           children: [
-            Text('门店终端 (${_devices.length})', style: Theme.of(context).textTheme.titleMedium),
-            const Spacer(),
+            ManagerKpiTile(
+              label: '在线终端',
+              value: '$onlineCount / ${_devices.length}',
+              accent: p.ok,
+              icon: Icons.devices_rounded,
+            ),
+            ManagerKpiTile(
+              label: 'WS 实时通道',
+              value: '$wsCount 台',
+              accent: p.brand,
+              icon: Icons.bolt_rounded,
+            ),
+            ManagerKpiTile(
+              label: '在售商品',
+              value: '${_products.length} 件',
+              accent: p.info,
+              icon: Icons.inventory_2_outlined,
+            ),
+            ManagerKpiTile(
+              label: '当前汇总实收',
+              value: NumberFormat.currency(symbol: '¥').format(_orderSummary.totalRevenue),
+              accent: p.ok,
+              icon: Icons.payments_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        ManagerSectionHeader(
+          title: '门店终端',
+          countLabel: '${_devices.length}',
+          subtitle: '收银机联网开机即自动入网，点击卡片切换远控与配置目标',
+          actions: [
             OutlinedButton.icon(
               onPressed: _showPairDeviceDialog,
-              icon: const Icon(Icons.add_link, size: 18),
+              icon: const Icon(Icons.add_link, size: 17),
               label: const Text('手动配对'),
             ),
           ],
         ),
         const SizedBox(height: 12),
         if (_devices.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                '当前门店暂无已上线终端。\n收银机联网启动后将自动零配置接入云端并出现在此处。',
-              ),
-            ),
+          const ManagerEmptyState(
+            icon: Icons.point_of_sale_outlined,
+            title: '当前门店暂无已上线终端',
+            subtitle: '收银机联网启动后将自动零配置接入云端并实时出现在此处。',
           )
         else
           Wrap(
@@ -2143,83 +2282,92 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
               final ip = extra['ip']?.toString() ?? '';
 
               return SizedBox(
-                width: 340,
-                child: Card(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(
-                      color: isSelected
-                          ? Theme.of(context).colorScheme.primary
-                          : Colors.transparent,
-                      width: 2,
-                    ),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      if (_selectedDeviceId != d.deviceId) {
-                        setState(() => _selectedDeviceId = d.deviceId);
-                        unawaited(
-                          _loadSelectedDeviceDetails(d.deviceId, forceHydrateConfig: true),
-                        );
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                width: 348,
+                child: ManagerSurfaceCard(
+                  padding: const EdgeInsets.all(14),
+                  borderColor: isSelected ? p.brand : p.line,
+                  borderWidth: isSelected ? 1.8 : 1,
+                  onTap: () {
+                    if (_selectedDeviceId != d.deviceId) {
+                      setState(() => _selectedDeviceId = d.deviceId);
+                      unawaited(
+                        _loadSelectedDeviceDetails(d.deviceId, forceHydrateConfig: true),
+                      );
+                    }
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              Icon(
-                                d.online ? Icons.check_circle : Icons.offline_bolt,
-                                color: d.online ? Colors.green : Colors.grey,
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: d.online ? p.ok : p.ink3,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              d.label.isEmpty ? d.deviceId : d.label,
+                              style: TextStyle(
+                                color: p.ink,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14.5,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  d.label.isEmpty ? d.deviceId : d.label,
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (d.wsConnected)
-                                const Tooltip(
-                                  message: 'Hibernation WebSocket 在线（亚秒级远控）',
-                                  child: Icon(Icons.bolt, size: 18, color: Colors.amber),
-                                ),
-                            ],
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'ID: ${d.deviceId}${ip.isNotEmpty ? ' · $ip' : ''}',
-                            style: const TextStyle(fontSize: 12, color: Colors.grey),
-                            overflow: TextOverflow.ellipsis,
+                          if (d.wsConnected)
+                            ManagerStatusPill(
+                              label: 'WS',
+                              icon: Icons.bolt,
+                              color: p.brand,
+                              backgroundColor: p.brandTint,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${d.deviceId}${ip.isNotEmpty ? ' · $ip' : ''}',
+                        style: TextStyle(fontSize: 11.5, color: p.ink3, fontFamily: 'monospace'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Kiosk $kioskVer · Supervisor $supVer${romVer.isNotEmpty ? ' · ROM $romVer' : ''}',
+                        style: TextStyle(fontSize: 12, color: p.ink2),
+                      ),
+                      Text(
+                        '剩余空间 ${freeMb}MB · 配置 r${d.configRev} · 收款码 r${d.qrRev}',
+                        style: TextStyle(fontSize: 12, color: p.ink3),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 5,
+                        children: [
+                          ManagerStatusPill(
+                            label: notifyBound ? '收款监听正常' : '监听未授权',
+                            color: notifyBound ? p.ok : p.warn,
+                            backgroundColor: notifyBound ? p.okTint : p.warnTint,
                           ),
-                          Text(
-                            'Kiosk: $kioskVer · Supervisor: $supVer${romVer.isNotEmpty ? ' · ROM: $romVer' : ''}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          Text(
-                            '存储剩余: ${freeMb}MB · 配置 r${d.configRev} · 收款码 r${d.qrRev}',
-                            style: const TextStyle(fontSize: 12, color: Colors.grey),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              _tinyBadge(
-                                notifyBound ? '收款监听正常' : '监听未授权',
-                                notifyBound ? Colors.green : Colors.orange,
-                              ),
-                              if (deviceOwner) _tinyBadge('Device Owner', Colors.blue),
-                              _tinyBadge('心跳 $lastHb', Colors.blueGrey),
-                            ],
+                          if (deviceOwner)
+                            ManagerStatusPill(
+                              label: 'Device Owner',
+                              color: p.info,
+                              backgroundColor: p.infoTint,
+                            ),
+                          ManagerStatusPill(
+                            label: '心跳 $lastHb',
+                            color: p.ink2,
+                            backgroundColor: p.subtle,
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
                 ),
               );
@@ -2724,27 +2872,60 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 24,
-              runSpacing: 12,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final p = ManagerPalette.of(context);
+            final cols = constraints.maxWidth >= 900
+                ? (hasCostData ? 3 : 5)
+                : (constraints.maxWidth >= 560 ? 3 : 2);
+            return GridView.count(
+              crossAxisCount: cols,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: constraints.maxWidth >= 700 ? 2.4 : 1.9,
               children: [
-                _metric('全量实收总额', fmt.format(_orderSummary.totalRevenue), Colors.green),
-                _metric('有效订单', '${_orderSummary.paidCount} 笔', Colors.blue),
-                _metric('支付宝', fmt.format(_orderSummary.alipayRevenue), Colors.indigo),
-                _metric('微信支付', fmt.format(_orderSummary.wechatRevenue), Colors.teal),
-                _metric('人工确认', fmt.format(_orderSummary.manualRevenue), Colors.orange),
+                ManagerKpiTile(
+                  label: '全量实收总额',
+                  value: fmt.format(_orderSummary.totalRevenue),
+                  accent: p.ok,
+                  icon: Icons.payments_outlined,
+                ),
+                ManagerKpiTile(
+                  label: '有效订单',
+                  value: '${_orderSummary.paidCount} 笔',
+                  accent: p.info,
+                  icon: Icons.receipt_long_outlined,
+                ),
+                ManagerKpiTile(
+                  label: '支付宝实收',
+                  value: fmt.format(_orderSummary.alipayRevenue),
+                  accent: p.alipay,
+                  icon: Icons.account_balance_wallet_outlined,
+                ),
+                ManagerKpiTile(
+                  label: '微信实收',
+                  value: fmt.format(_orderSummary.wechatRevenue),
+                  accent: p.wechat,
+                  icon: Icons.chat_bubble_outline_rounded,
+                ),
+                ManagerKpiTile(
+                  label: '人工确认',
+                  value: fmt.format(_orderSummary.manualRevenue),
+                  accent: p.warn,
+                  icon: Icons.verified_outlined,
+                ),
                 if (hasCostData)
-                  _metric(
-                    '估算毛利(近200单)',
-                    fmt.format(estimatedGrossProfit),
-                    Colors.deepPurple,
+                  ManagerKpiTile(
+                    label: '估算毛利(近200单)',
+                    value: fmt.format(estimatedGrossProfit),
+                    accent: p.brand,
+                    icon: Icons.trending_up_rounded,
                   ),
               ],
-            ),
-          ),
+            );
+          },
         ),
         if (topSellers.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -3455,26 +3636,6 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   }
 
   Widget _tinyBadge(String text, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
-      ),
-    );
-  }
-
-  Widget _metric(String label, String value, Color color) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-      ],
-    );
+    return ManagerStatusPill(label: text, color: color);
   }
 }

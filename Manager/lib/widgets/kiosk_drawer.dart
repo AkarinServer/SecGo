@@ -10,6 +10,8 @@ import 'package:manager/screens/kiosk_ota_screen.dart';
 import 'package:manager/screens/kiosk_store_config_screen.dart';
 import 'package:manager/screens/kiosk_history_screen.dart';
 import 'package:manager/l10n/app_localizations.dart';
+import 'package:manager/theme/manager_theme.dart';
+import 'package:manager/widgets/manager_ui.dart';
 
 class KioskDrawer extends StatefulWidget {
   final bool embedded;
@@ -99,58 +101,74 @@ class _KioskDrawerState extends State<KioskDrawer> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final p = ManagerPalette.of(context);
     final kiosks = _connectionService.kiosks;
     final content = Column(
       children: [
-        if (widget.embedded)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              border: Border(
-                bottom: BorderSide(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.devices_other,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  l10n.pairedKiosks,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          )
-        else
-          DrawerHeader(
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            child: Center(
-              child: Text(
-                l10n.pairedKiosks,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                ),
-              ),
-            ),
+        Container(
+          width: double.infinity,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            widget.embedded ? 16 : MediaQuery.paddingOf(context).top + 18,
+            16,
+            14,
           ),
+          decoration: BoxDecoration(
+            color: p.card,
+            border: Border(bottom: BorderSide(color: p.line)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: p.brandTint,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.brandBorder),
+                ),
+                alignment: Alignment.center,
+                child: Icon(Icons.devices_other_rounded, size: 18, color: p.brand),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.pairedKiosks,
+                      style: TextStyle(
+                        color: p.ink,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${kiosks.length} 台局域网设备',
+                      style: TextStyle(color: p.ink3, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: kiosks.isEmpty
-              ? Center(child: Text(l10n.noKiosksPaired))
-              : ListView.builder(
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: ManagerEmptyState(
+                      icon: Icons.point_of_sale_outlined,
+                      title: l10n.noKiosksPaired,
+                      subtitle: '点击下方添加局域网收银机，或直接进入云端控制台远程管理。',
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                   itemCount: kiosks.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
                     final kiosk = kiosks[index];
                     final isConnected =
@@ -161,169 +179,179 @@ class _KioskDrawerState extends State<KioskDrawer> {
                         (kioskId != null
                             ? l10n.kioskWithId(kioskId)
                             : l10n.kioskLabel);
-                    return ListTile(
-                      selected: isActive && isConnected,
-                      selectedTileColor: Theme.of(context)
-                          .colorScheme
-                          .primaryContainer
-                          .withValues(alpha: 0.35),
-                      leading: Icon(
-                        Icons.tablet_android,
-                        color: isConnected ? Colors.green : null,
-                      ),
-                      title: Text(
-                        kioskLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text('${kiosk.ip}:${kiosk.port}'),
-                      onTap: () {
-                        if (isConnected) {
-                          if (kiosk.id != null) {
-                            _connectionService.selectKiosk(kiosk.id!);
+                    return ManagerSurfaceCard(
+                      padding: EdgeInsets.zero,
+                      borderColor: isActive && isConnected ? p.brand : p.line,
+                      borderWidth: isActive && isConnected ? 1.5 : 1,
+                      child: ListTile(
+                        dense: true,
+                        leading: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: isConnected ? p.okTint : p.subtle,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.tablet_android_rounded,
+                            size: 18,
+                            color: isConnected ? p.ok : p.ink3,
+                          ),
+                        ),
+                        title: Text(
+                          kioskLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${kiosk.ip}:${kiosk.port}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: p.ink3,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                        onTap: () {
+                          if (isConnected) {
+                            if (kiosk.id != null) {
+                              _connectionService.selectKiosk(kiosk.id!);
+                            }
+                            if (!widget.embedded || isActive) {
+                              _closeDrawerIfOverlay();
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => KioskManageScreen(kiosk: kiosk),
+                                ),
+                              );
+                            }
+                          } else {
+                            _openBackupRestore(kiosk);
                           }
-                          if (!widget.embedded || isActive) {
-                            _closeDrawerIfOverlay();
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => KioskManageScreen(kiosk: kiosk),
+                        },
+                        onLongPress: () => _confirmDeleteKiosk(kiosk),
+                        trailing: isConnected
+                            ? (widget.embedded
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: p.ok,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.dashboard_customize_outlined,
+                                          size: 18,
+                                        ),
+                                        tooltip: '打开终端控制中心',
+                                        onPressed: () {
+                                          if (kiosk.id != null) {
+                                            _connectionService.selectKiosk(kiosk.id!);
+                                          }
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  KioskManageScreen(kiosk: kiosk),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  )
+                                : Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: Icon(Icons.tune, color: p.brand, size: 19),
+                                        tooltip: '门店与收银配置',
+                                        onPressed: () {
+                                          _closeDrawerIfOverlay();
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => KioskStoreConfigScreen(
+                                                kiosk: kiosk,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: Icon(Icons.system_update, color: p.ok, size: 19),
+                                        tooltip: 'OTA 管理',
+                                        onPressed: () {
+                                          _closeDrawerIfOverlay();
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  KioskOtaScreen(kiosk: kiosk),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: Icon(Icons.history, color: p.info, size: 19),
+                                        tooltip: l10n.viewOrderHistory,
+                                        onPressed: () {
+                                          _closeDrawerIfOverlay();
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => KioskHistoryScreen(
+                                                kiosk: kiosk,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  ))
+                            : ManagerStatusPill(
+                                label: '离线',
+                                color: p.ink3,
+                                backgroundColor: p.subtle,
                               ),
-                            );
-                          }
-                        } else {
-                          _openBackupRestore(kiosk);
-                        }
-                      },
-                      onLongPress: () => _confirmDeleteKiosk(kiosk),
-                      trailing: isConnected
-                          ? (widget.embedded
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (isActive)
-                                      const Icon(
-                                        Icons.check_circle,
-                                        color: Colors.green,
-                                        size: 18,
-                                      )
-                                    else
-                                      const Icon(
-                                        Icons.circle,
-                                        color: Colors.green,
-                                        size: 10,
-                                      ),
-                                    IconButton(
-                                      icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-                                      tooltip: '打开终端控制中心',
-                                      onPressed: () {
-                                        if (kiosk.id != null) {
-                                          _connectionService.selectKiosk(kiosk.id!);
-                                        }
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => KioskManageScreen(kiosk: kiosk),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                )
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.tune,
-                                        color: Colors.deepPurple,
-                                      ),
-                                      tooltip: '门店与收银配置',
-                                      onPressed: () {
-                                        _closeDrawerIfOverlay();
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                KioskStoreConfigScreen(
-                                              kiosk: kiosk,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.system_update,
-                                        color: Colors.teal,
-                                      ),
-                                      tooltip: 'OTA 管理',
-                                      onPressed: () {
-                                        _closeDrawerIfOverlay();
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                KioskOtaScreen(kiosk: kiosk),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.history,
-                                        color: Colors.blue,
-                                      ),
-                                      tooltip: l10n.viewOrderHistory,
-                                      onPressed: () {
-                                        _closeDrawerIfOverlay();
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => KioskHistoryScreen(
-                                              kiosk: kiosk,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Icon(
-                                      Icons.check_circle,
-                                      color: Colors.green,
-                                      semanticLabel: l10n.connected,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(l10n.connected),
-                                  ],
-                                ))
-                          : null,
+                      ),
                     );
                   },
                 ),
         ),
-        const Divider(height: 1),
-        ListTile(
-          leading: const Icon(Icons.add_link),
-          title: Text(l10n.pairNewKiosk),
-          onTap: () async {
-            _closeDrawerIfOverlay();
-            await Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const SyncKioskScreen()),
-            );
-            _connectionService.refresh();
-          },
+        Divider(height: 1, color: p.line),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.add_link, size: 18),
+                label: Text(l10n.pairNewKiosk),
+                onPressed: () async {
+                  _closeDrawerIfOverlay();
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SyncKioskScreen()),
+                  );
+                  _connectionService.refresh();
+                },
+              ),
+            ),
+          ),
         ),
       ],
     );
 
     if (widget.embedded) {
-      return Material(
-        color: Theme.of(context).colorScheme.surface,
-        child: content,
-      );
+      return Material(color: p.canvas, child: content);
     }
-    return Drawer(child: content);
+    return Drawer(backgroundColor: p.canvas, child: content);
   }
 }

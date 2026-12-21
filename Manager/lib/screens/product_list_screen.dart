@@ -12,6 +12,8 @@ import 'package:manager/services/cloud_local_sync_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:manager/services/product_csv_service.dart';
+import 'package:manager/theme/manager_theme.dart';
+import 'package:manager/widgets/manager_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -679,13 +681,32 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 if (!isConnected)
                   Container(
                     width: double.infinity,
-                    color: (isCloudSignedIn ? Colors.blue : Colors.amber).withValues(alpha: 0.14),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Text(
-                      isCloudSignedIn
-                          ? '云端模式：增删改将实时写入云端并自动推送至门店收银机。'
-                          : '离线模式：可直接浏览和增删改商品，连上收银机或登录云端后点击右上角同步。',
-                      style: const TextStyle(fontSize: 12),
+                    color: isCloudSignedIn
+                        ? ManagerPalette.of(context).infoTint
+                        : ManagerPalette.of(context).warnTint,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isCloudSignedIn ? Icons.cloud_done_outlined : Icons.wifi_off_rounded,
+                          size: 15,
+                          color: isCloudSignedIn
+                              ? ManagerPalette.of(context).info
+                              : ManagerPalette.of(context).warn,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isCloudSignedIn
+                                ? '云端模式：增删改将实时写入云端并自动推送至门店收银机。'
+                                : '离线模式：可直接浏览和增删改商品，连上收银机或登录云端后点击右上角同步。',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: ManagerPalette.of(context).ink,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 Padding(
@@ -770,24 +791,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     ),
                                   ),
                                   if (product.stock != null)
-                                    Container(
-                                      padding:
-                                          const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: (lowStock ? Colors.orange : Colors.teal)
-                                            .withValues(alpha: 0.16),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        '库存 ${product.stock}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: lowStock
-                                              ? Colors.orange.shade900
-                                              : Colors.teal.shade800,
-                                        ),
-                                      ),
+                                    ManagerStatusPill(
+                                      label: '库存 ${product.stock}',
+                                      color: lowStock
+                                          ? ManagerPalette.of(context).warn
+                                          : ManagerPalette.of(context).ok,
+                                      backgroundColor: lowStock
+                                          ? ManagerPalette.of(context).warnTint
+                                          : ManagerPalette.of(context).okTint,
                                     ),
                                 ],
                               ),
