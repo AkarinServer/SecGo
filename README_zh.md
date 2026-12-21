@@ -95,7 +95,7 @@ cd Supervisor
    - 并行校验 `Kiosk`、`Manager`（含 Web WASM）、`CloudServer` 与 `Supervisor`；
    - 使用固定发布签名密钥打包 3 个 Release APK（`SecGo-Kiosk`、`SecGo-Manager`、`SecGo-Supervisor`）；
    - 自动生成 `ota-manifest.json`（门店 Supervisor 检测到后自动静默升级）并发布 GitHub Release（自动生成变更日志）；
-   - 如仓库 Secrets 已配置 `AKARIN_KIT_TOKEN`（用于拉取私有依赖 `Akarin-Cloudflare-Kit`）与 `CLOUDFLARE_API_TOKEN`（及可选 `CLOUDFLARE_ACCOUNT_ID`），自动执行 CloudServer 校验并部署 `CloudServer` + Web WASM 控制台到 `secgo.akarin.moe`；未配置时可在本地运行 `cd CloudServer && npm run deploy`。
+   - 如仓库 Secrets 已配置 `AKARIN_KIT_SSH_KEY`（只读 Deploy Key，用于拉取私有依赖 `Akarin-Cloudflare-Kit`）与 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，自动执行 CloudServer 校验并部署 `CloudServer` + Web WASM 控制台到 `secgo.akarin.moe`；未配置时可在本地运行 `cd CloudServer && npm run deploy`。
 
 ---
 

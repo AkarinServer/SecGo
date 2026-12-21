@@ -57,15 +57,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify CloudServer (requires AKARIN_KIT_TOKEN for private dependency)
+      - name: Verify CloudServer
         env:
+          AKARIN_KIT_SSH_KEY: ${{ secrets.AKARIN_KIT_SSH_KEY }}
           AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
         run: |
-          if [ -z "$AKARIN_KIT_TOKEN" ]; then
-            echo "::notice::Skipping CloudServer npm ci/test because private dependency AkarinServer/Akarin-Cloudflare-Kit requires secrets.AKARIN_KIT_TOKEN."
+          if [ -n "$AKARIN_KIT_SSH_KEY" ]; then
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            printf '%s\n' "$AKARIN_KIT_SSH_KEY" > ~/.ssh/akarin_kit_key
+            chmod 600 ~/.ssh/akarin_kit_key
+            ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/akarin_kit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          elif [ -n "$AKARIN_KIT_TOKEN" ]; then
+            git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          else
+            echo "::notice::Skipping CloudServer npm ci/test (no AKARIN_KIT_SSH_KEY or AKARIN_KIT_TOKEN secret available)."
             exit 0
           fi
-          git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
           npm ci
           npm run typecheck
           npm test
@@ -247,13 +255,14 @@ jobs:
         id: cf_check
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AKARIN_KIT_SSH_KEY: ${{ secrets.AKARIN_KIT_SSH_KEY }}
           AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$AKARIN_KIT_TOKEN" ]; then
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && { [ -n "$AKARIN_KIT_SSH_KEY" ] || [ -n "$AKARIN_KIT_TOKEN" ]; }; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Cloudflare CloudServer deploy (requires secrets.CLOUDFLARE_API_TOKEN and secrets.AKARIN_KIT_TOKEN)."
+            echo "::notice::Skipping Cloudflare CloudServer deploy (requires CLOUDFLARE_API_TOKEN and AKARIN_KIT_SSH_KEY/AKARIN_KIT_TOKEN)."
           fi
 
       - uses: actions/checkout@v6
@@ -284,8 +293,17 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AKARIN_KIT_SSH_KEY: ${{ secrets.AKARIN_KIT_SSH_KEY }}
           AKARIN_KIT_TOKEN: ${{ secrets.AKARIN_KIT_TOKEN }}
         run: |
-          git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          if [ -n "$AKARIN_KIT_SSH_KEY" ]; then
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            printf '%s\n' "$AKARIN_KIT_SSH_KEY" > ~/.ssh/akarin_kit_key
+            chmod 600 ~/.ssh/akarin_kit_key
+            ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/akarin_kit_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          elif [ -n "$AKARIN_KIT_TOKEN" ]; then
+            git config --global url."https://x-access-token:${AKARIN_KIT_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          fi
           npm ci
           npm run deploy
