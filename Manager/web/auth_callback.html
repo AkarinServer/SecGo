@@ -10,11 +10,42 @@
     (function () {
       var hash = window.location.hash ? window.location.hash.substring(1) : "";
       var params = new URLSearchParams(hash || window.location.search);
+      var state = params.get("state") || "";
+      var idToken = params.get("id_token") || "";
+      var error = params.get("error_description") || params.get("error") || "";
+      var el = document.getElementById("status");
+
+      // Native Desktop loopback relay (strictly restricted to 127.0.0.1:<port>/callback)
+      var loopbackMatch = /^native_loopback:(\d{4,5}):[A-Za-z0-9_-]{16,64}$/.exec(state);
+      if (loopbackMatch) {
+        var port = parseInt(loopbackMatch[1], 10);
+        if (port >= 1024 && port <= 65535) {
+          var q = new URLSearchParams();
+          if (idToken) q.set("id_token", idToken);
+          if (state) q.set("state", state);
+          if (error) q.set("error", error);
+          el.textContent = "登录验证完成，正在返回 SecGo Manager...";
+          window.location.replace("http://127.0.0.1:" + port + "/callback?" + q.toString());
+          return;
+        }
+      }
+
+      // Native Mobile/Windows custom URL scheme relay (strictly restricted to secgomanager://auth)
+      if (/^native_scheme:secgomanager:[A-Za-z0-9_-]{16,64}$/.test(state)) {
+        var qs = new URLSearchParams();
+        if (idToken) qs.set("id_token", idToken);
+        if (state) qs.set("state", state);
+        if (error) qs.set("error", error);
+        el.textContent = "登录验证完成，正在返回 SecGo Manager...";
+        window.location.replace("secgomanager://auth?" + qs.toString());
+        return;
+      }
+
       var payload = {
         type: "secgo_oidc_callback",
-        idToken: params.get("id_token") || "",
-        state: params.get("state") || "",
-        error: params.get("error_description") || params.get("error") || "",
+        idToken: idToken,
+        state: state,
+        error: error,
         ts: Date.now()
       };
       var encoded = JSON.stringify(payload);
@@ -40,7 +71,6 @@
         localStorage.setItem("secgo_oidc_result", encoded);
       } catch (e) {}
 
-      var el = document.getElementById("status");
       if (payload.error) {
         el.textContent = "登录失败: " + payload.error;
       } else if (!payload.idToken) {

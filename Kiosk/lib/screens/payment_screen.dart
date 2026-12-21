@@ -7,6 +7,7 @@ import 'package:kiosk/l10n/app_localizations.dart';
 import 'package:kiosk/models/order.dart';
 import 'package:kiosk/screens/pin_input_dialog.dart';
 import 'package:kiosk/services/android_notification_listener_service.dart';
+import 'package:kiosk/services/cloud_sync_service.dart';
 import 'package:kiosk/services/kiosk_audio_service.dart';
 import 'package:kiosk/services/payment_notification_watch_service.dart';
 import 'package:kiosk/services/settings_service.dart';
@@ -143,6 +144,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     await _settingsService.setPendingPaymentOrderId(null);
 
+    unawaited(CloudSyncService.instance.notifyOrderSettled(stockChanged: true));
     unawaited(KioskAudioService.instance.announcePaymentSuccess());
 
     if (mounted) {
@@ -249,32 +251,63 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _countdownTimer?.cancel();
         setState(() => _autoConfirmListening = false);
         await _db.markOrderTimeout(widget.orderId);
+        unawaited(CloudSyncService.instance.notifyOrderSettled(stockChanged: false));
         if (!mounted) return;
 
         final l10n = AppLocalizations.of(context)!;
+        var autoCancelSecondsLeft = 60;
+        Timer? autoCancelTimer;
         final choice = await showDialog<String>(
           context: context,
           barrierDismissible: false,
           barrierColor: const Color(0x9E09090B),
-          builder: (dialogContext) => AlertDialog(
-            title: Text(l10n.paymentTimeoutTitle),
-            content: Text(l10n.paymentTimeoutContent),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, 'back'),
-                child: const Text('返回购物车'),
-              ),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(dialogContext, 'admin'),
-                child: Text(l10n.adminConfirm),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, 'continue'),
-                child: const Text('继续等待 5 分钟'),
-              ),
-            ],
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (dialogContext, setDialogState) {
+              autoCancelTimer ??= Timer.periodic(const Duration(seconds: 1), (t) {
+                if (!dialogContext.mounted) {
+                  t.cancel();
+                  return;
+                }
+                if (autoCancelSecondsLeft <= 1) {
+                  t.cancel();
+                  Navigator.pop(dialogContext, 'auto_cancel');
+                } else {
+                  setDialogState(() => autoCancelSecondsLeft--);
+                }
+              });
+              return AlertDialog(
+                title: Text(l10n.paymentTimeoutTitle),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l10n.paymentTimeoutContent),
+                    const SizedBox(height: 10),
+                    Text(
+                      '若无人操作，将于 ${autoCancelSecondsLeft}s 后自动取消订单、清空购物车并返回待机。',
+                      style: const TextStyle(fontSize: 12.5, color: Colors.orange),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, 'back'),
+                    child: const Text('返回购物车'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(dialogContext, 'admin'),
+                    child: Text(l10n.adminConfirm),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, 'continue'),
+                    child: const Text('继续等待 5 分钟'),
+                  ),
+                ],
+              );
+            },
           ),
         );
+        autoCancelTimer?.cancel();
 
         if (!mounted) return;
         if (choice == 'continue') {
@@ -282,6 +315,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
           await _startAutoConfirm(resetCheckoutBaseline: false);
         } else if (choice == 'admin') {
           await _showAdminPinDialog();
+        } else if (choice == 'auto_cancel') {
+          Navigator.of(context).pop('auto_cancel');
         } else if (choice == 'back') {
           Navigator.of(context).pop();
         }
@@ -296,7 +331,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _successTimer?.cancel();
     _watchService.stop();
     if (!_confirmed) {
-      unawaited(_db.markOrderCancelled(widget.orderId).catchError((_) {}));
+      unawaited(
+        _db
+            .markOrderCancelled(widget.orderId)
+            .then((_) => CloudSyncService.instance.notifyOrderSettled(stockChanged: false))
+            .catchError((_) {}),
+      );
       final pendingId = _settingsService.getPendingPaymentOrderId();
       if (pendingId == widget.orderId) {
         unawaited(_settingsService.setPendingPaymentOrderId(null));

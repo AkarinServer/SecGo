@@ -75,6 +75,14 @@ class SupervisorDaemonService : Service() {
     @Volatile
     private var pendingDeferredKioskArtifact: PendingLocalKioskInstall? = null
 
+    @Volatile
+    private var pendingSafeReboot: PendingSafeReboot? = null
+
+    private data class PendingSafeReboot(
+        val commandId: String?,
+        val requestedAtMs: Long,
+    )
+
     private data class PendingLocalKioskInstall(
         val apkFile: File,
         val versionCode: Long,
@@ -231,8 +239,14 @@ class SupervisorDaemonService : Service() {
                 val hb = lastKioskHeartbeat
                 val isBusy = hb != null && (hb.hasPendingPayment || !hb.cartEmpty)
                 if (!forceImmediate && isBusy) {
-                    Log.w(TAG, "Deferred reboot: customer transaction active")
+                    Log.i(TAG, "Queued deferred safe reboot: customer transaction active")
+                    pendingSafeReboot = PendingSafeReboot(
+                        commandId = null,
+                        requestedAtMs = System.currentTimeMillis(),
+                    )
+                    broadcastStatusToKiosk()
                 } else {
+                    pendingSafeReboot = null
                     SystemIntegrationHelper.performIdleReboot(this)
                 }
             }
@@ -280,6 +294,14 @@ class SupervisorDaemonService : Service() {
             snapshotCurrentKioskApk(hb.versionCode)
         }
 
+        // If a safe reboot was queued while customer checkout was active, execute once idle
+        val queuedReboot = pendingSafeReboot
+        if (queuedReboot != null && hb.cartEmpty && !hb.hasPendingPayment) {
+            pendingSafeReboot = null
+            executeQueuedSafeReboot(queuedReboot)
+            return
+        }
+
         // If a Kiosk APK was downloaded and waiting for an idle window, try installing now
         val deferred = pendingDeferredKioskArtifact
         if (deferred != null && canInstallKioskNow(immediate = deferred.immediate)) {
@@ -304,6 +326,33 @@ class SupervisorDaemonService : Service() {
 
             // 0.5. Nightly idle maintenance (rolling DB backup + optional clean reboot)
             runNightlyMaintenanceIfDue(now)
+
+            // 0.6. Queued deferred safe reboot (executes once Kiosk is idle or times out after 30 min)
+            val queuedReboot = pendingSafeReboot
+            if (queuedReboot != null) {
+                val hb = lastKioskHeartbeat
+                val hbFresh = hb != null && (now - hb.timestampMs) <= HEARTBEAT_FRESHNESS_MS
+                if (hbFresh && hb!!.cartEmpty && !hb.hasPendingPayment) {
+                    pendingSafeReboot = null
+                    executeQueuedSafeReboot(queuedReboot)
+                    return
+                } else if (now - queuedReboot.requestedAtMs > DEFERRED_REBOOT_TIMEOUT_MS) {
+                    pendingSafeReboot = null
+                    val cmdId = queuedReboot.commandId
+                    if (cmdId != null && config.isCloudConfigured()) {
+                        cloudExecutor.execute {
+                            cloudClient.ackCommand(
+                                config.cloudBaseUrl,
+                                config.cloudStoreId,
+                                config.cloudDeviceToken,
+                                cmdId,
+                                "failed",
+                                JSONObject().put("error", "Timed out waiting for kiosk checkout idle"),
+                            )
+                        }
+                    }
+                }
+            }
 
             // 1. Periodic remote manifest check (runs asynchronously on otaExecutor)
             val intervalMs = config.checkIntervalMinutes * 60_000L
@@ -995,8 +1044,43 @@ class SupervisorDaemonService : Service() {
             .put("systemOta", systemOtaManager.toStatusJson())
     }
 
+    private fun executeQueuedSafeReboot(req: PendingSafeReboot) {
+        Log.i(TAG, "Kiosk is now idle; executing queued safe reboot (cmdId=${req.commandId})")
+        val cmdId = req.commandId
+        if (cmdId != null && config.isCloudConfigured()) {
+            cloudExecutor.execute {
+                cloudClient.ackCommand(
+                    config.cloudBaseUrl,
+                    config.cloudStoreId,
+                    config.cloudDeviceToken,
+                    cmdId,
+                    "succeeded",
+                    JSONObject().put("agent", "supervisor").put("rebooting", true).put("wasDeferred", true),
+                )
+            }
+        }
+        SystemIntegrationHelper.performIdleReboot(this)
+    }
+
     private fun runCloudHeartbeatTick() {
-        if (!config.isCloudConfigured()) return
+        if (!config.isCloudConfigured()) {
+            if (config.canAutoEnrollCloud()) {
+                val enrolled = cloudClient.enrollDevice(
+                    baseUrl = config.cloudBaseUrl,
+                    storeId = config.cloudStoreId,
+                    enrollKey = config.cloudEnrollKey,
+                    deviceId = config.cloudDeviceId,
+                    label = "SecGo Supervisor (${config.cloudDeviceId.take(8)})",
+                )
+                if (!enrolled.isNullOrBlank()) {
+                    config.cloudDeviceToken = enrolled
+                } else {
+                    return
+                }
+            } else {
+                return
+            }
+        }
         if (!cloudHeartbeatInFlight.compareAndSet(false, true)) return
         try {
             val baseUrl = config.cloudBaseUrl
@@ -1054,9 +1138,20 @@ class SupervisorDaemonService : Service() {
         when (cmd.type) {
             "reboot" -> {
                 if (cmd.safeOnly && (hasPendingPayment || !cartEmpty)) {
-                    Log.i(TAG, "Cloud reboot ${cmd.id} deferred: active cart/payment")
+                    Log.i(TAG, "Cloud reboot ${cmd.id} deferred & queued: active cart/payment")
+                    pendingSafeReboot = PendingSafeReboot(
+                        commandId = cmd.id,
+                        requestedAtMs = System.currentTimeMillis(),
+                    )
+                    cloudClient.ackCommand(
+                        baseUrl, storeId, token, cmd.id, "deferred",
+                        JSONObject()
+                            .put("agent", "supervisor")
+                            .put("reason", "Customer checkout active; queued for reboot when idle"),
+                    )
                     return
                 }
+                pendingSafeReboot = null
                 cloudClient.ackCommand(
                     baseUrl, storeId, token, cmd.id, "succeeded",
                     JSONObject().put("agent", "supervisor").put("rebooting", true),
@@ -1150,6 +1245,7 @@ class SupervisorDaemonService : Service() {
         private const val HEARTBEAT_FRESHNESS_MS = 120_000L
         private const val REQUIRED_HEALTHY_HEARTBEATS = 2
         private const val NIGHTLY_BACKUP_ACK_TIMEOUT_MS = 10 * 60_000L
+        private const val DEFERRED_REBOOT_TIMEOUT_MS = 30 * 60_000L
 
         const val ROLE_KIOSK = "kiosk"
         const val ROLE_SUPERVISOR = "supervisor"

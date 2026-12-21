@@ -47,6 +47,11 @@ class KioskServerService {
   final AndroidLauncherService _launcherService = AndroidLauncherService();
   VoidCallback? onRestoreComplete;
 
+  // Per-client PIN brute-force rate limiter (5 failed attempts -> 60s lockout)
+  static const int _maxFailedPinAttempts = 5;
+  static const Duration _pinLockoutDuration = Duration(seconds: 60);
+  final Map<String, ({int failures, DateTime? lockedUntil})> _authFailures = {};
+
   String? get ipAddress => _ipAddress;
   int get port => _port;
   bool get isRunning => _server != null;
@@ -97,12 +102,39 @@ class KioskServerService {
 
     Handler checkAuth(Handler innerHandler) {
       return (Request request) {
+        final connInfo = request.context['shelf.io.connection_info'] as HttpConnectionInfo?;
+        final clientKey = connInfo?.remoteAddress.address ?? 'unknown';
+        final now = DateTime.now();
+        final state = _authFailures[clientKey];
+        if (state?.lockedUntil != null && now.isBefore(state!.lockedUntil!)) {
+          final retrySec = state.lockedUntil!.difference(now).inSeconds.clamp(1, 60);
+          return _jsonResponse(429, {
+            'error': 'Too many invalid PIN attempts. Try again in ${retrySec}s.',
+            'code': 'PIN_LOCKED',
+            'retryAfterSeconds': retrySec,
+          });
+        }
+
         final authHeader = request.headers['Authorization'];
         if (authHeader != 'Bearer $_pin') {
-          return _jsonResponse(403, {
-            'error': 'Invalid PIN',
-            'code': 'INVALID_PIN',
+          final prevFailures = (state?.lockedUntil != null && !now.isBefore(state!.lockedUntil!))
+              ? 0
+              : (state?.failures ?? 0);
+          final nextFailures = prevFailures + 1;
+          final lockedUntil = nextFailures >= _maxFailedPinAttempts
+              ? now.add(_pinLockoutDuration)
+              : null;
+          _authFailures[clientKey] = (failures: nextFailures, lockedUntil: lockedUntil);
+          return _jsonResponse(lockedUntil != null ? 429 : 403, {
+            'error': lockedUntil != null
+                ? 'Too many invalid PIN attempts. Locked for 60s.'
+                : 'Invalid PIN',
+            'code': lockedUntil != null ? 'PIN_LOCKED' : 'INVALID_PIN',
           });
+        }
+
+        if (state != null) {
+          _authFailures.remove(clientKey);
         }
         return innerHandler(request);
       };
@@ -223,6 +255,7 @@ class KioskServerService {
         }
         final map = Map<String, dynamic>.from(decoded);
         await _settingsService.applyStoreConfig(map);
+        unawaited(CloudSyncService.instance.pushLocalConfigToCloud());
         final willStop = map['backgroundServerEnabled'] == false;
         if (willStop) {
           Future.delayed(const Duration(milliseconds: 300), () {
@@ -357,6 +390,7 @@ class KioskServerService {
           products,
           replace: isReplace,
         );
+        unawaited(CloudSyncService.instance.syncProductsBidirectional());
 
         return Response.ok(jsonEncode({'message': 'Synced ${products.length} products'}));
       } catch (e) {
@@ -408,6 +442,7 @@ class KioskServerService {
           'code': 'NOT_FOUND',
         });
       }
+      unawaited(CloudSyncService.instance.deletePaymentQrInCloud(provider));
       return _jsonResponse(200, {
         'message': 'Payment QR removed',
         'provider': provider.trim().toLowerCase(),
@@ -425,12 +460,24 @@ class KioskServerService {
         }
 
         final provider = data['provider']?.toString().trim();
+        final clean = raw.contains(',') ? raw.split(',').last : raw;
+        Uint8List? decodedBytes;
+        try {
+          decodedBytes = base64Decode(clean);
+        } catch (_) {}
+
         if (provider != null && provider.isNotEmpty) {
           await _settingsService.setPaymentQrForProvider(provider, raw);
+          if (decodedBytes != null && decodedBytes.isNotEmpty) {
+            unawaited(CloudSyncService.instance.pushPaymentQrToCloud(provider, decodedBytes));
+          }
           return Response.ok(jsonEncode({'message': 'Payment QR updated', 'provider': provider}));
         }
 
         await _settingsService.setPaymentQr(raw);
+        if (decodedBytes != null && decodedBytes.isNotEmpty) {
+          unawaited(CloudSyncService.instance.pushPaymentQrToCloud('default', decodedBytes));
+        }
         return Response.ok(jsonEncode({'message': 'Payment QR updated'}));
       } catch (e) {
         return Response.internalServerError(body: 'Failed to update QR: $e');
@@ -453,6 +500,13 @@ class KioskServerService {
           if (provider == null || provider.isEmpty) continue;
           if (qr == null || qr.isEmpty) continue;
           await _settingsService.setPaymentQrForProvider(provider, qr);
+          try {
+            final clean = qr.contains(',') ? qr.split(',').last : qr;
+            final bytes = base64Decode(clean);
+            if (bytes.isNotEmpty) {
+              unawaited(CloudSyncService.instance.pushPaymentQrToCloud(provider, bytes));
+            }
+          } catch (_) {}
           updated++;
         }
 

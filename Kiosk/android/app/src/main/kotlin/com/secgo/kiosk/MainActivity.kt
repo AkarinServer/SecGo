@@ -556,10 +556,21 @@ class MainActivity : FlutterActivity() {
         addAction(SecgoNotificationListenerService.ACTION_NOTIFICATION_POSTED)
       }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      registerReceiver(
+        receiver,
+        filter,
+        SecgoNotificationListenerService.PERMISSION_INTERNAL_BROADCAST,
+        null,
+        Context.RECEIVER_NOT_EXPORTED,
+      )
     } else {
       @Suppress("DEPRECATION")
-      registerReceiver(receiver, filter)
+      registerReceiver(
+        receiver,
+        filter,
+        SecgoNotificationListenerService.PERMISSION_INTERNAL_BROADCAST,
+        null,
+      )
     }
   }
 

@@ -2,13 +2,68 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.2.0; optional, defaults to v<KioskVersion>-<RunNumber>)'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  verify:
+  verify-flutter:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [Kiosk, Manager]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: cp .env_template .env
+      - run: flutter pub get
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - name: Verify Flutter Web WASM build (Manager)
+        if: matrix.app == 'Manager'
+        run: flutter build web --wasm --no-pub
+
+  verify-cloud-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: CloudServer
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rewrite GitHub SSH dep URLs to HTTPS for CI
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  verify-supervisor:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -17,30 +72,12 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Verify Kiosk
-        working-directory: Kiosk
-        run: |
-          cp .env_template .env
-          flutter pub get
-          flutter analyze --no-pub
-          flutter test --no-pub
-      - name: Verify Manager
-        working-directory: Manager
-        run: |
-          cp .env_template .env
-          flutter pub get
-          flutter analyze --no-pub
-          flutter test --no-pub
       - name: Verify Supervisor
         working-directory: Supervisor
-        run: ./gradlew --build-cache testDebugUnitTest
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/retry-gradle-429.sh" ./gradlew --build-cache testDebugUnitTest
 
   build-release:
-    needs: verify
+    needs: [verify-flutter, verify-cloud-server, verify-supervisor]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -123,8 +160,12 @@ jobs:
           merge-multiple: true
           path: artifacts
 
-      - name: Read versions
+      - name: Read versions & resolve release tag
         id: versions
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           kiosk_version=$(grep -m1 '^version:' Kiosk/pubspec.yaml | awk '{print $2}')
           kiosk_version_name=${kiosk_version%%+*}
@@ -133,7 +174,15 @@ jobs:
           supervisor_version_name=$(grep -m1 'versionName =' Supervisor/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           supervisor_version_code=$(grep -m1 'versionCode =' Supervisor/app/build.gradle.kts | awk '{print $3}')
           safe_kiosk_version=${kiosk_version//+/-}
-          run_tag="v${safe_kiosk_version}-${GITHUB_RUN_NUMBER}"
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            run_tag="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            run_tag="$INPUT_TAG"
+          else
+            run_tag="v${safe_kiosk_version}-${GITHUB_RUN_NUMBER}"
+          fi
+
           echo "kiosk_version=$kiosk_version" >> "$GITHUB_OUTPUT"
           echo "kiosk_version_name=$kiosk_version_name" >> "$GITHUB_OUTPUT"
           echo "kiosk_version_code=$kiosk_version_code" >> "$GITHUB_OUTPUT"
@@ -171,13 +220,63 @@ jobs:
           target_commitish: ${{ github.sha }}
           tag_name: ${{ steps.versions.outputs.tag }}
           name: SecGo ${{ steps.versions.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
           body: |
-            Automated release generated on push to main.
-
-            - Kiosk version: ${{ steps.versions.outputs.kiosk_version }}
-            - Manager version: ${{ steps.versions.outputs.manager_version }}
-            - Supervisor version: ${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}
-            - Includes `ota-manifest.json` for automatic app OTA.
+            ### Release Versions
+            - **Kiosk**: `${{ steps.versions.outputs.kiosk_version }}`
+            - **Manager**: `${{ steps.versions.outputs.manager_version }}`
+            - **Supervisor**: `${{ steps.versions.outputs.supervisor_version_name }}+${{ steps.versions.outputs.supervisor_version_code }}`
+            - Includes `ota-manifest.json` for unattended Supervisor app OTA.
           files: |
             artifacts/*.apk
             artifacts/ota-manifest.json
+
+  deploy-cloud:
+    needs: [publish]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Cloudflare deploy credentials
+        id: cf_check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Cloudflare CloudServer deploy (CLOUDFLARE_API_TOKEN secret not configured)."
+          fi
+
+      - uses: actions/checkout@v6
+        if: steps.cf_check.outputs.enabled == 'true'
+
+      - uses: subosito/flutter-action@v2
+        if: steps.cf_check.outputs.enabled == 'true'
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Manager Web WASM
+        if: steps.cf_check.outputs.enabled == 'true'
+        working-directory: Manager
+        run: |
+          cp .env_template .env
+          flutter pub get
+          flutter build web --wasm --no-pub
+
+      - uses: actions/setup-node@v4
+        if: steps.cf_check.outputs.enabled == 'true'
+        with:
+          node-version: '22'
+
+      - name: Deploy CloudServer + Web Console
+        if: steps.cf_check.outputs.enabled == 'true'
+        working-directory: CloudServer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          npm ci
+          npm run deploy

@@ -12,6 +12,7 @@ import 'package:manager/screens/product_list_screen.dart';
 import 'package:manager/screens/qr_upload_screen.dart';
 import 'package:manager/screens/sync_kiosk_screen.dart';
 import 'package:manager/services/cloud_auth_service.dart';
+import 'package:manager/services/cloud_local_sync_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:manager/widgets/kiosk_drawer.dart';
@@ -39,12 +40,14 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _connectionService.startMonitoring();
     _connectionService.addListener(_onConnectionChanged);
+    CloudAuthService.instance.addListener(_onConnectionChanged);
     _loadSummary();
   }
 
   @override
   void dispose() {
     _connectionService.removeListener(_onConnectionChanged);
+    CloudAuthService.instance.removeListener(_onConnectionChanged);
     _connectionService.stopMonitoring();
     super.dispose();
   }
@@ -73,6 +76,8 @@ class _HomeScreenState extends State<HomeScreen> {
               : (connected.id != null ? 'kiosk_${connected.id}' : connected.ip);
           await DatabaseHelper.instance.cacheOrdersForKiosk(key, remoteOrders);
         }
+      } else if (CloudAuthService.instance.isSignedIn) {
+        await CloudLocalSyncService.instance.syncOrdersFromCloud();
       }
 
       final cachedOrders = await DatabaseHelper.instance.getCachedOrders();
@@ -98,23 +103,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _syncNow() async {
     final kiosk = _connectionService.connectedKiosk;
-    if (kiosk == null || _syncing) return;
+    final cloudSignedIn = CloudAuthService.instance.isSignedIn;
+    if ((kiosk == null && !cloudSignedIn) || _syncing) return;
     setState(() => _syncing = true);
-    var ok = false;
+    var lanOk = false;
+    var cloudOk = false;
     try {
-      ok = await _kioskClient.bidirectionalSync(kiosk.ip, kiosk.port, kiosk.pin);
+      if (kiosk != null) {
+        lanOk = await _kioskClient.bidirectionalSync(kiosk.ip, kiosk.port, kiosk.pin);
+      }
+      if (cloudSignedIn) {
+        cloudOk = await CloudLocalSyncService.instance.syncCatalogWithCloud();
+        await CloudLocalSyncService.instance.syncOrdersFromCloud();
+      }
       await _loadSummary();
     } catch (e) {
       debugPrint('HomeScreen _syncNow failed: $e');
-      ok = false;
     } finally {
       if (mounted) {
         setState(() => _syncing = false);
       }
     }
     if (!mounted) return;
+    final parts = <String>[];
+    if (kiosk != null) parts.add(lanOk ? '局域网收银机同步成功' : '局域网同步失败');
+    if (cloudSignedIn) parts.add(cloudOk ? '云端同步成功' : '云端同步失败');
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ok ? '已与收银机完成双向同步' : '同步失败，请检查网络连接')),
+      SnackBar(content: Text(parts.join(' · '))),
     );
   }
 
@@ -123,11 +138,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final currencyFormat = NumberFormat.currency(symbol: '¥');
 
     return AnimatedBuilder(
-      animation: _connectionService,
+      animation: Listenable.merge([_connectionService, CloudAuthService.instance]),
       builder: (context, _) {
         final l10n = AppLocalizations.of(context)!;
         final connectedKiosk = _connectionService.connectedKiosk;
         final isConnected = connectedKiosk != null;
+        final isCloudSignedIn = CloudAuthService.instance.isSignedIn;
         final storeName = (connectedKiosk?.name?.trim().isNotEmpty == true)
             ? connectedKiosk!.name!.trim()
             : StoreConfig.storeName;
@@ -156,15 +172,22 @@ class _HomeScreenState extends State<HomeScreen> {
                           Row(
                             children: [
                               Icon(
-                                isConnected ? Icons.check_circle : Icons.cloud_off,
-                                color: isConnected ? Colors.green : Colors.orange,
+                                isConnected
+                                    ? Icons.check_circle
+                                    : (isCloudSignedIn ? Icons.cloud_done : Icons.cloud_off),
+                                color: isConnected
+                                    ? Colors.green
+                                    : (isCloudSignedIn ? Colors.blue : Colors.orange),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   isConnected
-                                      ? '已连接终端：${connectedKiosk.name ?? connectedKiosk.ip}:${connectedKiosk.port}'
-                                      : '未连接收银机（离线模式下仍可管理商品与查看缓存账单）',
+                                      ? '局域网终端：${connectedKiosk.name ?? connectedKiosk.ip}:${connectedKiosk.port}'
+                                          '${isCloudSignedIn ? " · 云端已登录 (${CloudAuthService.instance.storeId})" : ""}'
+                                      : (isCloudSignedIn
+                                          ? '云端在线：${CloudAuthService.instance.storeId}（外出也可扫码录入并实时同步门店）'
+                                          : '未连接收银机（离线模式下仍可管理商品与查看缓存账单）'),
                                   style: const TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -186,6 +209,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   label: const Text('门店配置'),
                                 ),
                                 const SizedBox(width: 8),
+                              ],
+                              if (isConnected || isCloudSignedIn)
                                 FilledButton.tonalIcon(
                                   onPressed: _syncing ? null : _syncNow,
                                   icon: _syncing
@@ -195,9 +220,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                           child: CircularProgressIndicator(strokeWidth: 2),
                                         )
                                       : const Icon(Icons.sync, size: 18),
-                                  label: const Text('同步'),
-                                ),
-                              ] else
+                                  label: Text(isConnected ? '同步' : '云端同步'),
+                                )
+                              else
                                 FilledButton.tonal(
                                   onPressed: () async {
                                     await Navigator.push(
@@ -207,7 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     await _connectionService.refresh();
                                     await _loadSummary();
                                   },
-                                  child: const Text('去配对'),
+                                  child: const Text('局域网配对'),
                                 ),
                             ],
                           ),

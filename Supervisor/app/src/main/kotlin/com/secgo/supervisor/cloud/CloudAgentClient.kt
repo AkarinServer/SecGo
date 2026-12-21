@@ -106,6 +106,33 @@ class DefaultCloudHttpTransport(
 class CloudAgentClient(
     private val transport: CloudHttpTransport = DefaultCloudHttpTransport(),
 ) {
+    fun enrollDevice(
+        baseUrl: String,
+        storeId: String,
+        enrollKey: String,
+        deviceId: String,
+        label: String,
+    ): String? {
+        val url = buildStoreUrl(baseUrl, storeId, "/devices/enroll")
+        val payload = JSONObject()
+            .put("enrollKey", enrollKey)
+            .put("deviceId", deviceId)
+            .put("label", label)
+        return try {
+            val (status, body) = transport.postJson(url, "", payload.toString())
+            if (status in 200..299 && body.isNotBlank()) {
+                val tok = JSONObject(body).optString("deviceToken", "").trim()
+                tok.takeIf { it.isNotEmpty() }
+            } else {
+                Log.w(TAG, "Cloud enroll failed: HTTP $status")
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud enroll error: ${e.message}")
+            null
+        }
+    }
+
     fun sendHeartbeat(
         baseUrl: String,
         storeId: String,

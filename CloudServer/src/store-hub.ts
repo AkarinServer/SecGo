@@ -311,6 +311,52 @@ export class StoreHub extends DurableObject<Env> {
           `);
         },
       },
+      {
+        version: 4,
+        name: "ws_tickets_stores_pitr_history",
+        up: (sql) => {
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS ws_tickets (
+              hash TEXT PRIMARY KEY,
+              store_id TEXT NOT NULL,
+              token_hash TEXT NOT NULL,
+              subject_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              session_expires INTEGER,
+              expires_at INTEGER NOT NULL
+            )
+          `);
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS known_stores (
+              store_id TEXT PRIMARY KEY,
+              label TEXT NOT NULL DEFAULT '',
+              created_at INTEGER NOT NULL,
+              last_active_at INTEGER NOT NULL
+            )
+          `);
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS pitr_bookmarks (
+              id TEXT PRIMARY KEY,
+              store_id TEXT NOT NULL,
+              bookmark TEXT NOT NULL,
+              label TEXT NOT NULL DEFAULT '',
+              created_by TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            )
+          `);
+          sql.exec(
+            `CREATE INDEX IF NOT EXISTS idx_pitr_store_ts ON pitr_bookmarks (store_id, created_at DESC)`,
+          );
+          sql.exec(`
+            CREATE TABLE IF NOT EXISTS backup_download_tokens (
+              hash TEXT PRIMARY KEY,
+              store_id TEXT NOT NULL,
+              backup_id TEXT NOT NULL,
+              expires_at INTEGER NOT NULL
+            )
+          `);
+        },
+      },
     ]);
   }
 
@@ -356,25 +402,277 @@ export class StoreHub extends DurableObject<Env> {
   }
 
   listAdminSessions(): Array<{
+    subject: string;
     device: string;
     label: string;
     provider: string;
     role: string;
+    createdAt: number;
     expires: number;
   }> {
     return this.sessions.listActive().map((s) => ({
+      subject: s.subject,
       device: s.device,
       label: s.label,
       provider: s.provider,
       role: s.role,
+      createdAt: s.createdAt,
       expires: s.expires,
     }));
   }
 
-  revokeAdminDevice(device: string): { revokedCount: number } {
+  revokeAdminDevice(device: string): { revokedCount: number; revokedHashes: string[] } {
     const revoked = this.sessions.revokeByDevice(device);
     this.sockets.closeByTokenHashes(revoked, 1008, "Session revoked");
-    return { revokedCount: revoked.size };
+    return { revokedCount: revoked.size, revokedHashes: [...revoked] };
+  }
+
+  revokeAdminSessionsBySubject(subject: string): { revokedCount: number; revokedHashes: string[] } {
+    const needle = subject.trim().toLowerCase();
+    if (!needle) return { revokedCount: 0, revokedHashes: [] };
+    const active = this.sessions.listActive();
+    const hashes = new Set<string>();
+    for (const s of active) {
+      if (s.subject.trim().toLowerCase() === needle) {
+        if (this.sessions.revokeByHash(s.hash)) {
+          hashes.add(s.hash);
+        }
+      }
+    }
+    if (hashes.size > 0) {
+      this.sockets.closeByTokenHashes(hashes, 1008, "Access revoked");
+    }
+    return { revokedCount: hashes.size, revokedHashes: [...hashes] };
+  }
+
+  revokeOtherAdminSessions(keepTokenHash: string): { revokedCount: number; revokedHashes: string[] } {
+    const revoked = this.sessions.revokeAllExcept(keepTokenHash);
+    this.sockets.closeByTokenHashes(revoked, 1008, "Session revoked");
+    return { revokedCount: revoked.size, revokedHashes: [...revoked] };
+  }
+
+  evictSocketsByTokenHashes(hashes: string[], reason = "Session revoked"): number {
+    if (hashes.length === 0) return 0;
+    return this.sockets.closeByTokenHashes(new Set(hashes), 1008, reason);
+  }
+
+  // ==================== Short-Lived Single-Use WS Tickets (on __auth__ hub) ====================
+
+  createWsTicket(input: {
+    hash: string;
+    storeId: string;
+    tokenHash: string;
+    subjectId: string;
+    role: string;
+    sessionExpires: number | null;
+    ttlMs?: number;
+  }): { expiresAt: number } {
+    const now = Date.now();
+    const expiresAt = now + (input.ttlMs ?? 30_000);
+    this.sql.exec("DELETE FROM ws_tickets WHERE expires_at <= ?", now);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO ws_tickets (hash, store_id, token_hash, subject_id, role, session_expires, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      input.hash,
+      input.storeId,
+      input.tokenHash,
+      input.subjectId,
+      input.role,
+      input.sessionExpires,
+      expiresAt,
+    );
+    return { expiresAt };
+  }
+
+  consumeWsTicket(
+    hash: string,
+    storeId: string,
+  ): { tokenHash: string; subjectId: string; role: string; sessionExpires: number | null } | null {
+    const now = Date.now();
+    const row = this.sql
+      .exec(
+        "SELECT store_id, token_hash, subject_id, role, session_expires, expires_at FROM ws_tickets WHERE hash = ?",
+        hash,
+      )
+      .toArray()[0] as
+      | {
+          store_id: string;
+          token_hash: string;
+          subject_id: string;
+          role: string;
+          session_expires: number | null;
+          expires_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    this.sql.exec("DELETE FROM ws_tickets WHERE hash = ?", hash);
+    if (row.expires_at <= now || row.store_id !== storeId) return null;
+    // Verify backing admin session is still active
+    if (!this.sessions.getActive(row.token_hash, now)) return null;
+    return {
+      tokenHash: row.token_hash,
+      subjectId: row.subject_id,
+      role: row.role,
+      sessionExpires: row.session_expires,
+    };
+  }
+
+  // ==================== Known Stores Registry (on __auth__ hub) ====================
+
+  touchKnownStore(storeId: string, label?: string): void {
+    const id = storeId.trim();
+    if (!id || id === "__auth__") return;
+    const now = Date.now();
+    const existing = this.sql
+      .exec("SELECT label FROM known_stores WHERE store_id = ?", id)
+      .toArray()[0] as { label: string } | undefined;
+    if (existing) {
+      const nextLabel = label && label.trim() ? label.trim().slice(0, 64) : existing.label;
+      this.sql.exec(
+        "UPDATE known_stores SET label = ?, last_active_at = ? WHERE store_id = ?",
+        nextLabel,
+        now,
+        id,
+      );
+    } else {
+      this.sql.exec(
+        "INSERT INTO known_stores (store_id, label, created_at, last_active_at) VALUES (?, ?, ?, ?)",
+        id,
+        (label ?? "").trim().slice(0, 64),
+        now,
+        now,
+      );
+    }
+  }
+
+  listKnownStores(): Array<{ storeId: string; label: string; createdAt: number; lastActiveAt: number }> {
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT OR IGNORE INTO known_stores (store_id, label, created_at, last_active_at) VALUES ('default', '默认门店', ?, ?)",
+      now,
+      now,
+    );
+    const rows = this.sql
+      .exec(
+        "SELECT store_id, label, created_at, last_active_at FROM known_stores ORDER BY CASE WHEN store_id = 'default' THEN 0 ELSE 1 END, last_active_at DESC",
+      )
+      .toArray() as Array<{
+      store_id: string;
+      label: string;
+      created_at: number;
+      last_active_at: number;
+    }>;
+    return rows.map((r) => ({
+      storeId: r.store_id,
+      label: r.label,
+      createdAt: r.created_at,
+      lastActiveAt: r.last_active_at,
+    }));
+  }
+
+  // ==================== PITR Bookmark History (on __auth__ hub) ====================
+
+  recordPitrBookmark(input: {
+    storeId: string;
+    bookmark: string;
+    label: string;
+    createdBy: string;
+  }): { id: string; storeId: string; bookmark: string; label: string; createdBy: string; createdAt: number } {
+    const now = Date.now();
+    const id = `bm_${now}_${randomToken(6)}`;
+    this.sql.exec(
+      `INSERT INTO pitr_bookmarks (id, store_id, bookmark, label, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      id,
+      input.storeId,
+      input.bookmark,
+      input.label.trim().slice(0, 100),
+      input.createdBy,
+      now,
+    );
+    // Keep latest 50 bookmarks per store
+    this.sql.exec(
+      `DELETE FROM pitr_bookmarks WHERE store_id = ? AND id NOT IN (
+        SELECT id FROM pitr_bookmarks WHERE store_id = ? ORDER BY created_at DESC LIMIT 50
+      )`,
+      input.storeId,
+      input.storeId,
+    );
+    return {
+      id,
+      storeId: input.storeId,
+      bookmark: input.bookmark,
+      label: input.label.trim().slice(0, 100),
+      createdBy: input.createdBy,
+      createdAt: now,
+    };
+  }
+
+  listPitrBookmarks(
+    storeId: string,
+    limit = 30,
+  ): Array<{ id: string; storeId: string; bookmark: string; label: string; createdBy: string; createdAt: number }> {
+    const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
+    const rows = this.sql
+      .exec(
+        "SELECT id, store_id, bookmark, label, created_by, created_at FROM pitr_bookmarks WHERE store_id = ? ORDER BY created_at DESC LIMIT ?",
+        storeId,
+        clamped,
+      )
+      .toArray() as Array<{
+      id: string;
+      store_id: string;
+      bookmark: string;
+      label: string;
+      created_by: string;
+      created_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      storeId: r.store_id,
+      bookmark: r.bookmark,
+      label: r.label,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    }));
+  }
+
+  // ==================== Fallback Temporary Backup Download Tokens (on __auth__ hub) ====================
+
+  createBackupDownloadToken(input: {
+    hash: string;
+    storeId: string;
+    backupId: string;
+    ttlMs?: number;
+  }): { expiresAt: number } {
+    const now = Date.now();
+    const expiresAt = now + (input.ttlMs ?? 600_000);
+    this.sql.exec("DELETE FROM backup_download_tokens WHERE expires_at <= ?", now);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO backup_download_tokens (hash, store_id, backup_id, expires_at)
+       VALUES (?, ?, ?, ?)`,
+      input.hash,
+      input.storeId,
+      input.backupId,
+      expiresAt,
+    );
+    return { expiresAt };
+  }
+
+  verifyBackupDownloadToken(hash: string, storeId: string, backupId: string): boolean {
+    const now = Date.now();
+    const row = this.sql
+      .exec(
+        "SELECT store_id, backup_id, expires_at FROM backup_download_tokens WHERE hash = ?",
+        hash,
+      )
+      .toArray()[0] as { store_id: string; backup_id: string; expires_at: number } | undefined;
+    if (!row) return false;
+    if (row.expires_at <= now) {
+      this.sql.exec("DELETE FROM backup_download_tokens WHERE hash = ?", hash);
+      return false;
+    }
+    return row.store_id === storeId && row.backup_id === backupId;
   }
 
   // ==================== Dynamic Admin Email Allowlist (on __auth__ hub) ====================
@@ -582,9 +880,30 @@ export class StoreHub extends DurableObject<Env> {
       | { telemetry_json: string; config_rev: number; qr_rev: number }
       | undefined;
 
+    const existingTelemetry = parseJsonSafe<Record<string, unknown>>(
+      existing?.telemetry_json ?? null,
+      {},
+    );
+    const existingExtra =
+      typeof existingTelemetry.extra === "object" &&
+      existingTelemetry.extra !== null &&
+      !Array.isArray(existingTelemetry.extra)
+        ? (existingTelemetry.extra as Record<string, unknown>)
+        : {};
+    const incomingExtra =
+      typeof payload.extra === "object" &&
+      payload.extra !== null &&
+      !Array.isArray(payload.extra)
+        ? (payload.extra as Record<string, unknown>)
+        : {};
+
     const mergedTelemetry = {
-      ...parseJsonSafe<Record<string, unknown>>(existing?.telemetry_json ?? null, {}),
+      ...existingTelemetry,
       ...payload,
+      extra: {
+        ...existingExtra,
+        ...incomingExtra,
+      },
       lastAgent: payload.agent ?? "unknown",
       receivedAtMs: now,
     };
@@ -689,7 +1008,7 @@ export class StoreHub extends DurableObject<Env> {
   ackCommand(input: {
     deviceId: string;
     commandId: string;
-    status: "running" | "succeeded" | "failed";
+    status: "running" | "deferred" | "succeeded" | "failed";
     result?: JsonObject | null;
   }): DeviceCommandRecord | null {
     const now = Date.now();
@@ -881,6 +1200,8 @@ export class StoreHub extends DurableObject<Env> {
   queryOrders(options: {
     deviceId?: string;
     sinceMs?: number;
+    untilMs?: number;
+    status?: string;
     limit?: number;
   } = {}): {
     orders: CloudOrder[];
@@ -894,49 +1215,70 @@ export class StoreHub extends DurableObject<Env> {
   } {
     const limit = Math.max(1, Math.min(1000, Math.floor(options.limit ?? 200)));
     const sinceMs = options.sinceMs ?? 0;
+    const untilMs = options.untilMs;
+    const statusFilter = options.status?.trim().toLowerCase();
 
-    const rows = (
-      options.deviceId
-        ? this.sql.exec(
-            "SELECT * FROM orders WHERE device_id = ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
-            options.deviceId,
-            sinceMs,
-            limit,
-          )
-        : this.sql.exec(
-            "SELECT * FROM orders WHERE timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
-            sinceMs,
-            limit,
-          )
-    ).toArray() as unknown as CloudOrder[];
+    const whereClauses: string[] = ["timestamp >= ?"];
+    const baseArgs: unknown[] = [sinceMs];
+    if (options.deviceId) {
+      whereClauses.push("device_id = ?");
+      baseArgs.push(options.deviceId);
+    }
+    if (untilMs !== undefined && Number.isFinite(untilMs) && untilMs > 0) {
+      whereClauses.push("timestamp <= ?");
+      baseArgs.push(Math.trunc(untilMs));
+    }
 
-    let paidCount = 0;
-    let totalRevenue = 0;
-    let alipayRevenue = 0;
-    let wechatRevenue = 0;
-    let manualRevenue = 0;
-    for (const o of rows) {
-      if (
-        o.status === "paid_alipay" ||
-        o.status === "paid_wechat" ||
-        o.status === "paid_manual"
-      ) {
-        paidCount++;
-        totalRevenue += o.total_amount;
-        if (o.status === "paid_alipay") alipayRevenue += o.total_amount;
-        if (o.status === "paid_wechat") wechatRevenue += o.total_amount;
-        if (o.status === "paid_manual") manualRevenue += o.total_amount;
+    const summaryWhereSql = whereClauses.join(" AND ");
+    const listClauses = [...whereClauses];
+    const listArgs = [...baseArgs];
+    if (statusFilter && statusFilter !== "all") {
+      if (statusFilter === "paid") {
+        listClauses.push("status IN ('paid_alipay', 'paid_wechat', 'paid_manual')");
+      } else {
+        listClauses.push("status = ?");
+        listArgs.push(statusFilter);
       }
     }
+
+    const rows = this.sql
+      .exec(
+        `SELECT * FROM orders WHERE ${listClauses.join(" AND ")} ORDER BY timestamp DESC LIMIT ?`,
+        ...listArgs,
+        limit,
+      )
+      .toArray() as unknown as CloudOrder[];
+
+    // Full-range SQL aggregation (accurate even beyond the display LIMIT)
+    const aggRow = this.sql
+      .exec(
+        `SELECT
+           COALESCE(SUM(CASE WHEN status IN ('paid_alipay', 'paid_wechat', 'paid_manual') THEN 1 ELSE 0 END), 0) AS paid_count,
+           COALESCE(SUM(CASE WHEN status IN ('paid_alipay', 'paid_wechat', 'paid_manual') THEN total_amount ELSE 0 END), 0) AS total_rev,
+           COALESCE(SUM(CASE WHEN status = 'paid_alipay' THEN total_amount ELSE 0 END), 0) AS alipay_rev,
+           COALESCE(SUM(CASE WHEN status = 'paid_wechat' THEN total_amount ELSE 0 END), 0) AS wechat_rev,
+           COALESCE(SUM(CASE WHEN status = 'paid_manual' THEN total_amount ELSE 0 END), 0) AS manual_rev
+         FROM orders WHERE ${summaryWhereSql}`,
+        ...baseArgs,
+      )
+      .toArray()[0] as
+      | {
+          paid_count: number;
+          total_rev: number;
+          alipay_rev: number;
+          wechat_rev: number;
+          manual_rev: number;
+        }
+      | undefined;
 
     return {
       orders: rows,
       summary: {
-        paidCount,
-        totalRevenue: Number(totalRevenue.toFixed(2)),
-        alipayRevenue: Number(alipayRevenue.toFixed(2)),
-        wechatRevenue: Number(wechatRevenue.toFixed(2)),
-        manualRevenue: Number(manualRevenue.toFixed(2)),
+        paidCount: Number(aggRow?.paid_count ?? 0),
+        totalRevenue: Number((aggRow?.total_rev ?? 0).toFixed(2)),
+        alipayRevenue: Number((aggRow?.alipay_rev ?? 0).toFixed(2)),
+        wechatRevenue: Number((aggRow?.wechat_rev ?? 0).toFixed(2)),
+        manualRevenue: Number((aggRow?.manual_rev ?? 0).toFixed(2)),
       },
     };
   }
@@ -999,8 +1341,12 @@ export class StoreHub extends DurableObject<Env> {
 
     this.sockets.sendToSubject(
       input.deviceId,
-      { type: "config_updated", rev: nextRev, config: merged },
+      { type: "config_updated", deviceId: input.deviceId, rev: nextRev, config: merged },
       { role: "device", now },
+    );
+    this.sockets.broadcast(
+      { type: "config_updated", deviceId: input.deviceId, rev: nextRev, config: merged },
+      { tag: "admin", now },
     );
 
     return { status: 200, rev: nextRev, config: merged };
@@ -1096,8 +1442,12 @@ export class StoreHub extends DurableObject<Env> {
 
     this.sockets.sendToSubject(
       input.deviceId,
-      { type: "qr_updated", rev: nextRev, provider: input.provider, action: "upsert" },
+      { type: "qr_updated", deviceId: input.deviceId, rev: nextRev, provider: input.provider, action: "upsert" },
       { role: "device", now },
+    );
+    this.sockets.broadcast(
+      { type: "qr_updated", deviceId: input.deviceId, rev: nextRev, provider: input.provider, action: "upsert" },
+      { tag: "admin", now },
     );
     return { rev: nextRev };
   }
@@ -1137,8 +1487,12 @@ export class StoreHub extends DurableObject<Env> {
 
     this.sockets.sendToSubject(
       deviceId,
-      { type: "qr_updated", rev: nextRev, provider, action: "delete" },
+      { type: "qr_updated", deviceId, rev: nextRev, provider, action: "delete" },
       { role: "device", now },
+    );
+    this.sockets.broadcast(
+      { type: "qr_updated", deviceId, rev: nextRev, provider, action: "delete" },
+      { tag: "admin", now },
     );
     return { deletedR2Key: existing.r2Key, rev: nextRev };
   }
@@ -1227,6 +1581,41 @@ export class StoreHub extends DurableObject<Env> {
           sha256: row.sha256,
         }
       : null;
+  }
+
+  deleteBackup(backupId: string): { deleted: boolean; deletedR2Key: string | null } {
+    const meta = this.getBackupMeta(backupId);
+    if (!meta) return { deleted: false, deletedR2Key: null };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM backup_blobs WHERE backup_id = ?", backupId);
+      this.sql.exec("DELETE FROM backups WHERE id = ?", backupId);
+    });
+    return { deleted: true, deletedR2Key: meta.r2Key };
+  }
+
+  pruneBackupsForDevice(deviceId: string, keepLatest = 10): { deletedCount: number; deletedR2Keys: string[] } {
+    const keep = Math.max(1, Math.min(100, Math.floor(keepLatest)));
+    const stale = this.sql
+      .exec(
+        `SELECT id, r2_key FROM backups
+         WHERE device_id = ?
+         ORDER BY created_at DESC
+         LIMIT -1 OFFSET ?`,
+        deviceId,
+        keep,
+      )
+      .toArray() as Array<{ id: string; r2_key: string }>;
+    if (stale.length === 0) return { deletedCount: 0, deletedR2Keys: [] };
+    this.ctx.storage.transactionSync(() => {
+      for (const row of stale) {
+        this.sql.exec("DELETE FROM backup_blobs WHERE backup_id = ?", row.id);
+        this.sql.exec("DELETE FROM backups WHERE id = ?", row.id);
+      }
+    });
+    return {
+      deletedCount: stale.length,
+      deletedR2Keys: stale.map((r) => r.r2_key),
+    };
   }
 
   // ==================== SQLite BLOB Storage Fallback (When R2 Is Not Enabled) ====================
@@ -1339,7 +1728,7 @@ export class StoreHub extends DurableObject<Env> {
       socket.send(JSON.stringify({ type: "heartbeat_ack", ...hb }));
     } else if (parsed.type === "command_ack" && typeof parsed.commandId === "string") {
       const st = parsed.status;
-      if (st === "running" || st === "succeeded" || st === "failed") {
+      if (st === "running" || st === "deferred" || st === "succeeded" || st === "failed") {
         this.ackCommand({
           deviceId: meta.subjectId,
           commandId: parsed.commandId,

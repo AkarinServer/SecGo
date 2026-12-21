@@ -817,7 +817,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       await _settingsService.setPendingPaymentOrderId(order.id);
       _syncOtaKioskState();
       if (!mounted) return;
-      await Navigator.push(
+      final paymentResult = await Navigator.push<Object?>(
         context,
         MaterialPageRoute(
           builder: (_) => PaymentScreen(
@@ -839,6 +839,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           ),
         ),
       );
+      if (paymentResult == 'auto_cancel' && mounted) {
+        _clearCart();
+      }
       if (mounted) _syncOtaKioskState();
     } finally {
       if (mounted) {

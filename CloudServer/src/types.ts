@@ -16,6 +16,8 @@ export interface Env extends StandardOidcEnv {
   ALLOWED_ORIGINS?: string;
   /** Secret used for S3-key-free temporary Worker download/upload URLs. */
   WORKER_SIGNING_SECRET?: string;
+  /** Pre-shared store enrollment key so Kiosk / Supervisor auto-enroll on first boot. */
+  DEVICE_ENROLL_KEY?: string;
   /** AliCloud Barcode API secret AppCode (kept strictly server-side). */
   ALI_CLOUD_APP_CODE?: string;
   /** AliCloud Barcode API prefix URL. */
@@ -86,11 +88,18 @@ export type DeviceCommandType =
   | "pause_watchdog"
   | "resume_watchdog"
   | "update_ota_config"
+  | "update_pin"
   | "sync_products"
   | "sync_config"
   | "sync_qrs";
 
-export type DeviceCommandStatus = "pending" | "running" | "succeeded" | "failed" | "expired";
+export type DeviceCommandStatus =
+  | "pending"
+  | "running"
+  | "deferred"
+  | "succeeded"
+  | "failed"
+  | "expired";
 
 export interface DeviceCommandRecord {
   id: string;

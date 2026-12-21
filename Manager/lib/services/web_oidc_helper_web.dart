@@ -54,6 +54,7 @@ Future<String?> launchWebOidcPopup({
   required String provider,
   required String clientId,
   String tenantId = 'common',
+  String baseUrl = 'https://secgo.akarin.moe',
 }) async {
   final cleanClientId = clientId.trim();
   if (cleanClientId.isEmpty) {

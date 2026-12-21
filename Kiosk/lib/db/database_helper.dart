@@ -356,6 +356,34 @@ class DatabaseHelper {
     return maps.map((map) => Order.fromMap(map)).toList();
   }
 
+  Future<List<Order>> getUnsyncedOrders({int limit = 200}) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'orders',
+      where: 'synced = 0',
+      orderBy: 'timestamp DESC',
+      limit: limit,
+    );
+    return maps.map((map) => Order.fromMap(map)).toList();
+  }
+
+  Future<void> markOrdersSynced(List<String> orderIds) async {
+    if (orderIds.isEmpty) return;
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final id in orderIds) {
+        batch.update(
+          'orders',
+          {'synced': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   Future<Order?> getOrderById(String id) async {
     final db = await instance.database;
     final maps = await db.query(
@@ -372,7 +400,7 @@ class DatabaseHelper {
     final db = await instance.database;
     await db.update(
       'orders',
-      {'status': status},
+      {'status': status, 'synced': 0},
       where: 'id = ?',
       whereArgs: [orderId],
     );
@@ -382,7 +410,7 @@ class DatabaseHelper {
     final db = await instance.database;
     await db.update(
       'orders',
-      {'status': OrderStatus.cancelled},
+      {'status': OrderStatus.cancelled, 'synced': 0},
       where: "id = ? AND status IN ('pending', 'timeout')",
       whereArgs: [orderId],
     );
@@ -392,7 +420,7 @@ class DatabaseHelper {
     final db = await instance.database;
     await db.update(
       'orders',
-      {'status': OrderStatus.timeout},
+      {'status': OrderStatus.timeout, 'synced': 0},
       where: "id = ? AND status = 'pending'",
       whereArgs: [orderId],
     );
@@ -409,6 +437,7 @@ class DatabaseHelper {
         {
           'status': OrderStatus.paidManual,
           'manual_confirmed_at_ms': confirmedAtMs,
+          'synced': 0,
         },
         where: "id = ? AND status IN ('pending', 'timeout')",
         whereArgs: [orderId],
@@ -452,6 +481,7 @@ class DatabaseHelper {
         'orders',
         {
           'status': OrderStatus.paidAlipay,
+          'synced': 0,
           'alipay_notify_checked_amount': 1,
           'alipay_checkout_time_ms': checkoutTimeMs,
           'alipay_matched_key': matchedKey,
@@ -520,6 +550,7 @@ class DatabaseHelper {
         'orders',
         {
           'status': OrderStatus.paidWechat,
+          'synced': 0,
           'wechat_notify_checked_amount': 1,
           'wechat_checkout_time_ms': checkoutTimeMs,
           'wechat_matched_key': matchedKey,

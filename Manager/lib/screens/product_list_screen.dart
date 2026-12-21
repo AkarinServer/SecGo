@@ -7,6 +7,8 @@ import 'package:manager/db/database_helper.dart';
 import 'package:manager/l10n/app_localizations.dart';
 import 'package:manager/models/product.dart';
 import 'package:manager/screens/product_form_screen.dart';
+import 'package:manager/services/cloud_auth_service.dart';
+import 'package:manager/services/cloud_local_sync_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:manager/services/product_csv_service.dart';
@@ -43,6 +45,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
   void initState() {
     super.initState();
     _connectionService.addListener(_onConnectionChange);
+    CloudAuthService.instance.addListener(_onConnectionChange);
     _searchController.addListener(_applyFiltersAndSort);
     _loadProducts();
   }
@@ -50,6 +53,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
   @override
   void dispose() {
     _connectionService.removeListener(_onConnectionChange);
+    CloudAuthService.instance.removeListener(_onConnectionChange);
     _searchController.dispose();
     super.dispose();
   }
@@ -133,14 +137,25 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
   Future<void> _syncNow() async {
     final kiosk = _connectionService.connectedKiosk;
-    if (kiosk == null || _isSyncing) return;
+    final cloudSignedIn = CloudAuthService.instance.isSignedIn;
+    if ((kiosk == null && !cloudSignedIn) || _isSyncing) return;
     setState(() => _isSyncing = true);
-    final ok = await _kioskService.bidirectionalSync(kiosk.ip, kiosk.port, kiosk.pin);
+    var lanOk = false;
+    var cloudOk = false;
+    if (kiosk != null) {
+      lanOk = await _kioskService.bidirectionalSync(kiosk.ip, kiosk.port, kiosk.pin);
+    }
+    if (cloudSignedIn) {
+      cloudOk = await CloudLocalSyncService.instance.syncCatalogWithCloud();
+    }
     await _loadProducts();
     if (!mounted) return;
     setState(() => _isSyncing = false);
+    final parts = <String>[];
+    if (kiosk != null) parts.add(lanOk ? '收银机同步成功' : '收银机同步失败');
+    if (cloudSignedIn) parts.add(cloudOk ? '云端同步成功' : '云端同步失败');
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ok ? '双向同步完成（含增删改）' : '同步失败，请检查网络连接')),
+      SnackBar(content: Text(parts.join(' · '))),
     );
   }
 
@@ -332,16 +347,25 @@ class _ProductListScreenState extends State<ProductListScreen> {
       await DatabaseHelper.instance.upsertProductsBatch(toImport);
 
       final kiosk = _connectionService.connectedKiosk;
+      final cloudSignedIn = CloudAuthService.instance.isSignedIn;
+      var lanOk = false;
+      var cloudOk = false;
       if (kiosk != null) {
-        final ok = await _kioskService.pushProductsToKiosk(
+        lanOk = await _kioskService.pushProductsToKiosk(
           kiosk.ip,
           kiosk.port,
           kiosk.pin,
           toImport,
         );
-        syncMsg = ok
-            ? '已导入并同步 ${toImport.length} 件商品到收银机'
-            : '已导入 ${toImport.length} 件到本地，但推送收银机失败（请手动点击同步）';
+      }
+      if (cloudSignedIn) {
+        cloudOk = await CloudLocalSyncService.instance.pushProductsIfSignedIn(toImport);
+      }
+      if (kiosk != null || cloudSignedIn) {
+        final targets = <String>[];
+        if (kiosk != null) targets.add(lanOk ? '收银机' : '收银机失败');
+        if (cloudSignedIn) targets.add(cloudOk ? '云端' : '云端失败');
+        syncMsg = '已导入 ${toImport.length} 件商品（同步：${targets.join(" / ")}）';
       }
       await _loadProducts();
     } catch (e) {
@@ -478,23 +502,29 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
     await DatabaseHelper.instance.upsertProduct(updated);
     final kiosk = _connectionService.connectedKiosk;
-    var pushOk = true;
+    final cloudSignedIn = CloudAuthService.instance.isSignedIn;
+    var lanOk = true;
+    var cloudOk = true;
     if (kiosk != null) {
-      pushOk = await _kioskService.pushProductsToKiosk(
+      lanOk = await _kioskService.pushProductsToKiosk(
         kiosk.ip,
         kiosk.port,
         kiosk.pin,
         [updated],
       );
     }
+    if (cloudSignedIn) {
+      cloudOk = await CloudLocalSyncService.instance.pushProductsIfSignedIn([updated]);
+    }
     await _loadProducts();
     if (!mounted) return;
+    final allOk = lanOk && cloudOk;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          pushOk
+          allOk
               ? '已更新「${updated.name}」售价 ¥${updated.price.toStringAsFixed(2)}'
-              : '已保存到本地，但推送收银机失败（请手动同步）',
+              : '已保存到本地，但部分同步失败（请手动点击同步）',
         ),
       ),
     );
@@ -541,14 +571,22 @@ class _ProductListScreenState extends State<ProductListScreen> {
       // Soft-delete (tombstone) so deletion propagates reliably on bidirectional sync
       await DatabaseHelper.instance.softDeleteProduct(product.barcode);
       final connectedKiosk = _connectionService.connectedKiosk;
-      var msg = '已在本地标记删除，连上收银机后将自动同步';
+      final cloudSignedIn = CloudAuthService.instance.isSignedIn;
+      var msg = '已在本地标记删除，连上收银机或登录云端后将自动同步';
+      var lanOk = true;
+      var cloudOk = true;
       if (connectedKiosk != null) {
-        final ok = await _kioskService.bidirectionalSync(
+        lanOk = await _kioskService.bidirectionalSync(
           connectedKiosk.ip,
           connectedKiosk.port,
           connectedKiosk.pin,
         );
-        msg = ok ? l10n.deleteSuccess : l10n.deleteSyncFailed;
+      }
+      if (cloudSignedIn) {
+        cloudOk = await CloudLocalSyncService.instance.deleteProductIfSignedIn(product.barcode);
+      }
+      if (connectedKiosk != null || cloudSignedIn) {
+        msg = (lanOk && cloudOk) ? l10n.deleteSuccess : l10n.deleteSyncFailed;
       }
       await _loadProducts();
       if (!mounted) return;
@@ -564,13 +602,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isConnected = _connectionService.hasConnectedKiosk;
+    final isCloudSignedIn = CloudAuthService.instance.isSignedIn;
     final currencyFormat = NumberFormat.currency(symbol: '¥');
 
     return Scaffold(
       appBar: AppBar(
         title: Text('${l10n.addProduct} (${_filteredProducts.length})'),
         actions: [
-          if (isConnected)
+          if (isConnected || isCloudSignedIn)
             IconButton(
               icon: _isSyncing
                   ? const SizedBox(
@@ -579,7 +618,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.sync),
-              tooltip: '与收银机双向同步',
+              tooltip: isConnected && isCloudSignedIn
+                  ? '同步收银机与云端'
+                  : (isConnected ? '与收银机双向同步' : '与云端双向同步'),
               onPressed: _isSyncing ? null : _syncNow,
             ),
           PopupMenuButton<_ProductSortMode>(
@@ -638,11 +679,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 if (!isConnected)
                   Container(
                     width: double.infinity,
-                    color: Colors.amber.withValues(alpha: 0.16),
+                    color: (isCloudSignedIn ? Colors.blue : Colors.amber).withValues(alpha: 0.14),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: const Text(
-                      '离线模式：可直接浏览和增删改商品，连上收银机后点击右上角同步。',
-                      style: TextStyle(fontSize: 12),
+                    child: Text(
+                      isCloudSignedIn
+                          ? '云端模式：增删改将实时写入云端并自动推送至门店收银机。'
+                          : '离线模式：可直接浏览和增删改商品，连上收银机或登录云端后点击右上角同步。',
+                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 Padding(

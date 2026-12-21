@@ -98,16 +98,18 @@ class SupervisorConfig(context: Context) {
 
     // CloudServer pairing credentials (stored in DE storage so Supervisor can check in before unlock)
     var cloudEnabled: Boolean
-        get() = prefs.getBoolean(KEY_CLOUD_ENABLED, false)
+        get() = prefs.getBoolean(KEY_CLOUD_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_CLOUD_ENABLED, value).apply()
 
     var cloudBaseUrl: String
-        get() = prefs.getString(KEY_CLOUD_BASE_URL, "")?.trim()?.trimEnd('/') ?: ""
+        get() = prefs.getString(KEY_CLOUD_BASE_URL, DEFAULT_CLOUD_BASE_URL)
+            ?.trim()?.trimEnd('/')?.ifEmpty { DEFAULT_CLOUD_BASE_URL } ?: DEFAULT_CLOUD_BASE_URL
         set(value) = prefs.edit().putString(KEY_CLOUD_BASE_URL, value.trim().trimEnd('/')).apply()
 
     var cloudStoreId: String
-        get() = prefs.getString(KEY_CLOUD_STORE_ID, "default")?.trim()?.ifEmpty { "default" } ?: "default"
-        set(value) = prefs.edit().putString(KEY_CLOUD_STORE_ID, value.trim().ifEmpty { "default" }).apply()
+        get() = prefs.getString(KEY_CLOUD_STORE_ID, DEFAULT_CLOUD_STORE_ID)
+            ?.trim()?.ifEmpty { DEFAULT_CLOUD_STORE_ID } ?: DEFAULT_CLOUD_STORE_ID
+        set(value) = prefs.edit().putString(KEY_CLOUD_STORE_ID, value.trim().ifEmpty { DEFAULT_CLOUD_STORE_ID }).apply()
 
     var cloudDeviceId: String
         get() = prefs.getString(KEY_CLOUD_DEVICE_ID, "")?.trim() ?: ""
@@ -117,11 +119,24 @@ class SupervisorConfig(context: Context) {
         get() = prefs.getString(KEY_CLOUD_DEVICE_TOKEN, "")?.trim() ?: ""
         set(value) = prefs.edit().putString(KEY_CLOUD_DEVICE_TOKEN, value.trim()).apply()
 
+    var cloudEnrollKey: String
+        get() = prefs.getString(KEY_CLOUD_ENROLL_KEY, DEFAULT_CLOUD_ENROLL_KEY)
+            ?.trim()?.ifEmpty { DEFAULT_CLOUD_ENROLL_KEY } ?: DEFAULT_CLOUD_ENROLL_KEY
+        set(value) = prefs.edit().putString(KEY_CLOUD_ENROLL_KEY, value.trim()).apply()
+
     fun isCloudConfigured(): Boolean {
         return cloudEnabled &&
             cloudBaseUrl.startsWith("http") &&
             cloudStoreId.isNotBlank() &&
             cloudDeviceToken.isNotBlank()
+    }
+
+    fun canAutoEnrollCloud(): Boolean {
+        return cloudEnabled &&
+            cloudBaseUrl.startsWith("http") &&
+            cloudStoreId.isNotBlank() &&
+            cloudDeviceId.isNotBlank() &&
+            cloudEnrollKey.isNotBlank()
     }
 
     fun getBadKioskVersions(): Set<Long> = readLongSet(KEY_BAD_KIOSK_VERSIONS)
@@ -193,6 +208,9 @@ class SupervisorConfig(context: Context) {
         }
         if (obj.has("cloudDeviceToken")) {
             cloudDeviceToken = obj.optString("cloudDeviceToken", cloudDeviceToken)
+        }
+        if (obj.has("cloudEnrollKey")) {
+            cloudEnrollKey = obj.optString("cloudEnrollKey", cloudEnrollKey)
         }
     }
 
@@ -281,5 +299,10 @@ class SupervisorConfig(context: Context) {
         private const val KEY_CLOUD_STORE_ID = "cloud_store_id"
         private const val KEY_CLOUD_DEVICE_ID = "cloud_device_id"
         private const val KEY_CLOUD_DEVICE_TOKEN = "cloud_device_token"
+        private const val KEY_CLOUD_ENROLL_KEY = "cloud_enroll_key"
+
+        const val DEFAULT_CLOUD_BASE_URL = "https://secgo.akarin.moe"
+        const val DEFAULT_CLOUD_STORE_ID = "default"
+        const val DEFAULT_CLOUD_ENROLL_KEY = "secgo-enroll-v1-akarin-default-2026"
     }
 }

@@ -38,6 +38,7 @@ export default defineConfig({
       MICROSOFT_ALLOWED_EMAILS: bindings.text(
         "me@akarin.moe,92415@qq.com,akarinserver@gmail.com",
       ),
+      DEVICE_ENROLL_KEY: bindings.text("secgo-enroll-v1-akarin-default-2026"),
       ALLOWED_ORIGINS: bindings.text("https://secgo.akarin.moe"),
     },
     exports: {

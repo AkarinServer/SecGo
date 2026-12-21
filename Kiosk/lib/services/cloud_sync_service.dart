@@ -79,11 +79,14 @@ class CloudSyncService {
   StreamSubscription<dynamic>? _socketSub;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
+  Timer? _enrollRetryTimer;
   Timer? _periodicSyncTimer;
 
   bool _started = false;
   bool _syncInFlight = false;
+  bool _enrollInFlight = false;
   int _reconnectAttempt = 0;
+  int _enrollAttempt = 0;
   final Random _rng = Random();
 
   static Uri buildHttpUri(String baseUrl, String storeId, String subPath) {
@@ -113,12 +116,24 @@ class CloudSyncService {
 
   Future<void> reconfigureFromSettings() async {
     _disconnectSocket(scheduleReconnect: false);
+    _enrollRetryTimer?.cancel();
+    _enrollRetryTimer = null;
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = null;
 
     await _propagateCredentialsToSupervisor();
 
     if (!_settings.isCloudConfigured()) {
+      if (_settings.canAutoEnrollCloud()) {
+        _enrollAttempt = 0;
+        statusNotifier.value = CloudConnectionSnapshot(
+          state: CloudLinkState.connecting,
+          baseUrl: _settings.getCloudBaseUrl(),
+          storeId: _settings.getCloudStoreId(),
+        );
+        unawaited(_autoEnrollAndConnect());
+        return;
+      }
       statusNotifier.value = const CloudConnectionSnapshot(state: CloudLinkState.disabled);
       return;
     }
@@ -138,9 +153,86 @@ class CloudSyncService {
     });
   }
 
+  Future<void> _autoEnrollAndConnect() async {
+    if (!_started || _enrollInFlight || !_settings.canAutoEnrollCloud()) return;
+    if (_settings.isCloudConfigured()) {
+      await reconfigureFromSettings();
+      return;
+    }
+    _enrollInFlight = true;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final baseUrl = _settings.getCloudBaseUrl();
+      final storeId = _settings.getCloudStoreId();
+      final enrollKey = _settings.getCloudEnrollKey();
+      final deviceId = await _settings.getOrCreateDeviceId();
+      final storeName = _settings.getStoreName();
+      final kioskId = _settings.getKioskId();
+      final label = '$storeName #$kioskId';
+
+      final uri = buildHttpUri(baseUrl, storeId, '/devices/enroll');
+      final req = await client.postUrl(uri);
+      req.headers.set('Content-Type', 'application/json; charset=utf-8');
+      req.headers.set('Accept', 'application/json');
+      final payload = utf8.encode(jsonEncode({
+        'enrollKey': enrollKey,
+        'deviceId': deviceId,
+        'label': label,
+      }));
+      req.contentLength = payload.length;
+      req.add(payload);
+
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode >= 200 && resp.statusCode < 300 && body.isNotEmpty) {
+        final decoded = jsonDecode(body);
+        final token = decoded is Map ? decoded['deviceToken']?.toString().trim() ?? '' : '';
+        if (token.isNotEmpty) {
+          await _settings.saveCloudPairing(
+            enabled: true,
+            baseUrl: baseUrl,
+            storeId: storeId,
+            deviceToken: token,
+          );
+          _enrollInFlight = false;
+          _enrollAttempt = 0;
+          await reconfigureFromSettings();
+          return;
+        }
+      }
+      statusNotifier.value = statusNotifier.value.copyWith(
+        state: CloudLinkState.error,
+        lastError: 'Auto-enroll failed: HTTP ${resp.statusCode}',
+      );
+      _scheduleEnrollRetry();
+    } catch (e) {
+      debugPrint('CloudSyncService auto-enroll error: $e');
+      statusNotifier.value = statusNotifier.value.copyWith(
+        state: CloudLinkState.reconnecting,
+        lastError: e.toString(),
+      );
+      _scheduleEnrollRetry();
+    } finally {
+      client.close(force: true);
+      _enrollInFlight = false;
+    }
+  }
+
+  void _scheduleEnrollRetry() {
+    if (!_started || !_settings.canAutoEnrollCloud()) return;
+    _enrollRetryTimer?.cancel();
+    final delay = computeBackoffDelay(_enrollAttempt, jitterFraction: _rng.nextDouble());
+    _enrollAttempt = min(_enrollAttempt + 1, 6);
+    _enrollRetryTimer = Timer(delay, () {
+      unawaited(_autoEnrollAndConnect());
+    });
+  }
+
   void dispose() {
     _started = false;
     _disconnectSocket(scheduleReconnect: false);
+    _enrollRetryTimer?.cancel();
+    _enrollRetryTimer = null;
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = null;
   }
@@ -154,6 +246,7 @@ class CloudSyncService {
       'cloudStoreId': _settings.getCloudStoreId(),
       'cloudDeviceId': deviceId,
       'cloudDeviceToken': _settings.getCloudDeviceToken(),
+      'cloudEnrollKey': _settings.getCloudEnrollKey(),
     });
   }
 
@@ -376,14 +469,76 @@ class CloudSyncService {
     await pushOrdersToCloud();
   }
 
+  /// Called immediately after a customer completes/cancels/times out checkout.
+  /// Pushes unsynced orders and decremented stock in <1s without waiting for periodic ticks.
+  Future<void> notifyOrderSettled({bool stockChanged = true}) async {
+    if (!_settings.isCloudConfigured()) return;
+    try {
+      await pushOrdersToCloud();
+      if (stockChanged) {
+        await syncProductsBidirectional();
+      }
+      await sendHeartbeatOverSocket();
+    } catch (e) {
+      debugPrint('CloudSyncService notifyOrderSettled error: $e');
+    }
+  }
+
+  /// Pushes LAN-modified store config upward so Cloud & Web Console stay consistent.
+  Future<bool> pushLocalConfigToCloud() async {
+    if (!_settings.isCloudConfigured()) return false;
+    final res = await _putJson('/devices/me/config', {
+      'config': _settings.exportStoreConfig(),
+      'force': true,
+    });
+    if (res == null) return false;
+    final rev = (res['rev'] as num?)?.toInt();
+    if (rev != null) {
+      await _settings.setCloudConfigRev(rev);
+    }
+    return true;
+  }
+
+  /// Pushes a LAN-uploaded payment QR image upward to CloudServer.
+  Future<bool> pushPaymentQrToCloud(String provider, Uint8List bytes) async {
+    if (!_settings.isCloudConfigured()) return false;
+    final cleanProv = provider.trim().toLowerCase();
+    if (cleanProv.isEmpty || bytes.isEmpty) return false;
+    final res = await _putBytes(
+      '/devices/me/qrs/${Uri.encodeComponent(cleanProv)}',
+      bytes,
+      contentType: 'image/png',
+    );
+    if (res == null) return false;
+    final rev = (res['rev'] as num?)?.toInt();
+    if (rev != null) {
+      await _settings.setCloudQrRev(rev);
+    }
+    return true;
+  }
+
+  /// Deletes a LAN-removed payment QR from CloudServer so it does not resurrect.
+  Future<bool> deletePaymentQrInCloud(String provider) async {
+    if (!_settings.isCloudConfigured()) return false;
+    final cleanProv = provider.trim().toLowerCase();
+    if (cleanProv.isEmpty) return false;
+    final res = await _deleteJson('/devices/me/qrs/${Uri.encodeComponent(cleanProv)}');
+    if (res == null) return false;
+    final rev = (res['rev'] as num?)?.toInt();
+    if (rev != null) {
+      await _settings.setCloudQrRev(rev);
+    }
+    return true;
+  }
+
   Future<void> performFullSync() async {
     if (!_settings.isCloudConfigured() || _syncInFlight) return;
     _syncInFlight = true;
     try {
       await syncProductsBidirectional();
       await pushOrdersToCloud();
-      await pullConfigFromCloud();
-      await pullPaymentQrsFromCloud();
+      await _reconcileConfigWithCloud();
+      await _reconcileQrsWithCloud();
       statusNotifier.value = statusNotifier.value.copyWith(
         lastSyncMs: DateTime.now().millisecondsSinceEpoch,
         clearError: true,
@@ -393,6 +548,44 @@ class CloudSyncService {
       statusNotifier.value = statusNotifier.value.copyWith(lastError: e.toString());
     } finally {
       _syncInFlight = false;
+    }
+  }
+
+  Future<void> _reconcileConfigWithCloud() async {
+    final res = await _getJson('/devices/me/config');
+    if (res == null) return;
+    final rev = (res['rev'] as num?)?.toInt() ?? 0;
+    final cfg = res['config'];
+    if (rev == 0) {
+      // Seed brand-new cloud store with local Kiosk config instead of leaving Cloud blank
+      await pushLocalConfigToCloud();
+      return;
+    }
+    if (rev > _settings.getCloudConfigRev() && cfg is Map && cfg.isNotEmpty) {
+      await _applyRemoteConfig(Map<String, dynamic>.from(cfg), rev: rev);
+    }
+  }
+
+  Future<void> _reconcileQrsWithCloud() async {
+    final listRes = await _getJson('/devices/me/qrs');
+    if (listRes == null) return;
+    final rev = (listRes['rev'] as num?)?.toInt() ?? 0;
+    if (rev == 0) {
+      // Seed brand-new cloud store with any local QRs already configured on Kiosk
+      final localQrs = _settings.getPaymentQrs();
+      for (final entry in localQrs.entries) {
+        try {
+          final clean = entry.value.contains(',') ? entry.value.split(',').last : entry.value;
+          final bytes = base64Decode(clean);
+          if (bytes.isNotEmpty) {
+            await pushPaymentQrToCloud(entry.key, bytes);
+          }
+        } catch (_) {}
+      }
+      return;
+    }
+    if (rev > _settings.getCloudQrRev()) {
+      await pullPaymentQrsFromCloud();
     }
   }
 
@@ -419,17 +612,18 @@ class CloudSyncService {
 
   Future<bool> pushOrdersToCloud() async {
     if (!_settings.isCloudConfigured()) return false;
-    final orders = await DatabaseHelper.instance.getAllOrders();
-    if (orders.isEmpty) return true;
-    final recent = orders.take(200).map((o) => o.toMap()).toList();
-    final res = await _postJson('/orders/push', {'orders': recent});
-    return res != null;
+    final unsynced = await DatabaseHelper.instance.getUnsyncedOrders(limit: 200);
+    if (unsynced.isEmpty) return true;
+    final payload = unsynced.map((o) => o.toMap()).toList();
+    final res = await _postJson('/orders/push', {'orders': payload});
+    if (res == null) return false;
+    await DatabaseHelper.instance.markOrdersSynced(unsynced.map((o) => o.id).toList());
+    return true;
   }
 
   Future<bool> pullConfigFromCloud() async {
     if (!_settings.isCloudConfigured()) return false;
-    final deviceId = await _settings.getOrCreateDeviceId();
-    final res = await _getJson('/devices/${Uri.encodeComponent(deviceId)}/config');
+    final res = await _getJson('/devices/me/config');
     if (res == null) return false;
     final cfg = res['config'];
     final rev = (res['rev'] as num?)?.toInt();
@@ -450,8 +644,7 @@ class CloudSyncService {
 
   Future<bool> pullPaymentQrsFromCloud() async {
     if (!_settings.isCloudConfigured()) return false;
-    final deviceId = await _settings.getOrCreateDeviceId();
-    final listRes = await _getJson('/devices/${Uri.encodeComponent(deviceId)}/qrs');
+    final listRes = await _getJson('/devices/me/qrs');
     if (listRes == null) return false;
     final rev = (listRes['rev'] as num?)?.toInt();
     final items = listRes['items'] is List ? listRes['items'] as List : const [];
@@ -463,7 +656,7 @@ class CloudSyncService {
       if (provider.isEmpty) continue;
       remoteProviders.add(provider);
       final bytes = await _getBytes(
-        '/devices/${Uri.encodeComponent(deviceId)}/qrs/${Uri.encodeComponent(provider)}',
+        '/devices/me/qrs/${Uri.encodeComponent(provider)}',
       );
       if (bytes != null && bytes.isNotEmpty) {
         await _settings.setPaymentQrForProvider(provider, base64Encode(bytes));
@@ -492,9 +685,8 @@ class CloudSyncService {
     final backupFile = File(p.join(dbPath, 'kiosk_pre_ota_backup.db'));
     if (!await backupFile.exists()) return null;
     final bytes = await backupFile.readAsBytes();
-    final deviceId = await _settings.getOrCreateDeviceId();
     return _putBytes(
-      '/devices/${Uri.encodeComponent(deviceId)}/backups',
+      '/devices/me/backups',
       bytes,
       contentType: 'application/x-sqlite3',
     );
@@ -572,21 +764,72 @@ class CloudSyncService {
             await _ackCommand(id, 'failed', {'error': 'Missing signedUrl in payload'});
             return;
           }
+          final snap = await OtaSupervisorService.instance.getSnapshotStatus();
+          final kState = snap['kioskState'] is Map
+              ? Map<String, dynamic>.from(snap['kioskState'] as Map)
+              : const <String, dynamic>{};
+          final isBusy = kState['hasPendingPayment'] == true || kState['cartEmpty'] == false;
+          if (safeOnly && isBusy) {
+            await _ackCommand(id, 'failed', {
+              'error': 'Customer checkout in progress; retry when kiosk is idle',
+            });
+            return;
+          }
           final ok = await _restoreBackupFromSignedUrl(signedUrl);
           await _ackCommand(id, ok ? 'succeeded' : 'failed', {'restored': ok});
           return;
         case 'reboot':
-          await _ackCommand(id, 'succeeded', {'forwardedTo': 'supervisor', 'forceImmediate': !safeOnly});
-          await OtaSupervisorService.instance.rebootDevice(forceImmediate: !safeOnly);
+          final snap = await OtaSupervisorService.instance.getSnapshotStatus();
+          final kState = snap['kioskState'] is Map
+              ? Map<String, dynamic>.from(snap['kioskState'] as Map)
+              : const <String, dynamic>{};
+          final isBusy = kState['hasPendingPayment'] == true || kState['cartEmpty'] == false;
+          if (safeOnly && isBusy) {
+            // Queue deferred reboot in Supervisor; ack as 'deferred' instead of falsely 'succeeded'
+            await OtaSupervisorService.instance.rebootDevice(forceImmediate: false);
+            await _ackCommand(id, 'deferred', {
+              'forwardedTo': 'supervisor',
+              'reason': 'Customer checkout active; queued for automatic reboot once idle',
+            });
+            return;
+          }
+          final sent = await OtaSupervisorService.instance.rebootDevice(forceImmediate: !safeOnly);
+          await _ackCommand(
+            id,
+            sent ? 'succeeded' : 'failed',
+            {'forwardedTo': 'supervisor', 'forceImmediate': !safeOnly, 'ok': sent},
+          );
           return;
         case 'ota_check':
           final ok = await OtaSupervisorService.instance.checkNow();
           await _ackCommand(id, ok ? 'succeeded' : 'failed', {'forwardedTo': 'supervisor', 'ok': ok});
           return;
         case 'ota_system_confirm':
+          if (_settings.getPendingPaymentOrderId() != null) {
+            await _ackCommand(id, 'failed', {
+              'error': 'Kiosk has a pending payment; cannot start system OTA',
+            });
+            return;
+          }
           final bypass = payload['bypassPowerCheck'] == true;
           final ok = await OtaSupervisorService.instance.confirmSystemOta(bypassPowerCheck: bypass);
-          await _ackCommand(id, ok ? 'succeeded' : 'failed', {'forwardedTo': 'supervisor', 'ok': ok});
+          if (!ok) {
+            await _ackCommand(id, 'failed', {'error': 'Pre-OTA snapshot or Supervisor handoff failed'});
+            return;
+          }
+          // Wait briefly for Supervisor status broadcast to reflect real validation error (e.g., low battery / no staged pkg)
+          await Future.delayed(const Duration(milliseconds: 1200));
+          final afterStatus = OtaSupervisorService.instance.latestStatus;
+          final sysOta = afterStatus?['systemOta'] is Map
+              ? Map<String, dynamic>.from(afterStatus!['systemOta'] as Map)
+              : const <String, dynamic>{};
+          final sysErr = sysOta['lastError']?.toString() ?? afterStatus?['lastError']?.toString();
+          final sysState = sysOta['state']?.toString() ?? '';
+          if (sysState == 'error' || (sysErr != null && sysErr.isNotEmpty && sysState != 'installing')) {
+            await _ackCommand(id, 'failed', {'error': sysErr ?? 'System OTA rejected by Supervisor', 'state': sysState});
+          } else {
+            await _ackCommand(id, 'succeeded', {'forwardedTo': 'supervisor', 'state': sysState});
+          }
           return;
         case 'ota_system_cancel':
           final ok = await OtaSupervisorService.instance.cancelSystemOta();
@@ -607,6 +850,16 @@ class CloudSyncService {
         case 'update_ota_config':
           final ok = await OtaSupervisorService.instance.updateConfig(payload);
           await _ackCommand(id, ok ? 'succeeded' : 'failed', {'ok': ok});
+          return;
+        case 'update_pin':
+          final newPin = (payload['newPin'] ?? payload['new_pin'] ?? '').toString().trim();
+          if (!RegExp(r'^[0-9]{4,6}$').hasMatch(newPin)) {
+            await _ackCommand(id, 'failed', {'error': 'PIN must be 4 to 6 numeric digits'});
+            return;
+          }
+          await _settings.setPin(newPin);
+          KioskServerService.instance.updateActivePin(newPin);
+          await _ackCommand(id, 'succeeded', {'message': 'Admin PIN updated'});
           return;
         case 'relaunch_kiosk':
           final ok = await OtaSupervisorService.instance.wakeSupervisor();
@@ -702,6 +955,54 @@ class CloudSyncService {
       return null;
     } catch (e) {
       debugPrint('CloudSyncService POST $subPath error: $e');
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Map<String, dynamic>?> _putJson(String subPath, Map<String, dynamic> body) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final uri = buildHttpUri(_settings.getCloudBaseUrl(), _settings.getCloudStoreId(), subPath);
+      final req = await client.putUrl(uri);
+      req.headers.set('Authorization', 'Bearer ${_settings.getCloudDeviceToken()}');
+      req.headers.set('Content-Type', 'application/json; charset=utf-8');
+      req.headers.set('Accept', 'application/json');
+      final bytes = utf8.encode(jsonEncode(body));
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      final respBody = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode >= 200 && resp.statusCode < 300 && respBody.isNotEmpty) {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('CloudSyncService PUT JSON $subPath error: $e');
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Map<String, dynamic>?> _deleteJson(String subPath) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final uri = buildHttpUri(_settings.getCloudBaseUrl(), _settings.getCloudStoreId(), subPath);
+      final req = await client.deleteUrl(uri);
+      req.headers.set('Authorization', 'Bearer ${_settings.getCloudDeviceToken()}');
+      req.headers.set('Accept', 'application/json');
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final respBody = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode >= 200 && resp.statusCode < 300 && respBody.isNotEmpty) {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('CloudSyncService DELETE $subPath error: $e');
       return null;
     } finally {
       client.close(force: true);

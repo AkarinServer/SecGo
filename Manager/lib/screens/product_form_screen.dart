@@ -6,6 +6,8 @@ import 'package:manager/db/database_helper.dart';
 import 'package:manager/l10n/app_localizations.dart';
 import 'package:manager/models/product.dart';
 import 'package:manager/services/api_service.dart';
+import 'package:manager/services/cloud_auth_service.dart';
+import 'package:manager/services/cloud_local_sync_service.dart';
 import 'package:manager/services/kiosk_client/kiosk_client.dart';
 import 'package:manager/services/kiosk_connection_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -50,6 +52,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   void initState() {
     super.initState();
     _connectionService.addListener(_onConnectionChange);
+    CloudAuthService.instance.addListener(_onConnectionChange);
     _priceFocusNode.addListener(() {
       if (!_priceFocusNode.hasFocus) {
         _normalizePriceOnBlur();
@@ -67,6 +70,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   @override
   void dispose() {
     _connectionService.removeListener(_onConnectionChange);
+    CloudAuthService.instance.removeListener(_onConnectionChange);
     _barcodeController.dispose();
     _nameController.dispose();
     _priceController.dispose();
@@ -313,20 +317,28 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       await _loadCategories();
 
       final kiosk = _connectionService.connectedKiosk;
+      final cloudSignedIn = CloudAuthService.instance.isSignedIn;
       var syncMessage = l10n.successSave;
+      var lanOk = true;
+      var cloudOk = true;
       if (kiosk != null) {
         final client = KioskClientService();
-        final success = await client.pushProductsToKiosk(
+        lanOk = await client.pushProductsToKiosk(
           kiosk.ip,
           kiosk.port,
           kiosk.pin,
           [product],
         );
-        if (!success) {
-          syncMessage = '已保存到本地，推送收银机失败（稍后可一键同步）';
-        }
-      } else {
-        syncMessage = '已离线保存到本地，连接收银机后将自动同步';
+      }
+      if (cloudSignedIn) {
+        cloudOk = await CloudLocalSyncService.instance.pushProductsIfSignedIn([product]);
+      }
+      if (kiosk == null && !cloudSignedIn) {
+        syncMessage = '已离线保存到本地，连接收银机或登录云端后将自动同步';
+      } else if (!lanOk || !cloudOk) {
+        syncMessage = '已保存到本地，部分推送失败（稍后可一键同步）';
+      } else if (kiosk == null && cloudSignedIn) {
+        syncMessage = '已保存并实时同步到云端（门店终端将自动拉取）';
       }
 
       if (!mounted) return;
@@ -369,6 +381,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isConnected = _connectionService.hasConnectedKiosk;
+    final isCloudSignedIn = CloudAuthService.instance.isSignedIn;
     final canToggleNoBarcode = widget.initialBarcode == null;
 
     return Scaffold(
@@ -387,13 +400,20 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         decoration: BoxDecoration(
-                          color: Colors.amber.withValues(alpha: 0.16),
+                          color: (isCloudSignedIn ? Colors.blue : Colors.amber)
+                              .withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.amber.shade700),
+                          border: Border.all(
+                            color: isCloudSignedIn
+                                ? Colors.blue.shade600
+                                : Colors.amber.shade700,
+                          ),
                         ),
-                        child: const Text(
-                          '当前离线模式：修改将保存在本地，连上收银机后一键同步即可生效。',
-                          style: TextStyle(fontSize: 13),
+                        child: Text(
+                          isCloudSignedIn
+                              ? '云端模式：保存后将实时上传云端并推送到门店收银机。'
+                              : '当前离线模式：修改将保存在本地，连上收银机或登录云端后一键同步即可生效。',
+                          style: const TextStyle(fontSize: 13),
                         ),
                       ),
                     if (canToggleNoBarcode)

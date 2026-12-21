@@ -237,19 +237,36 @@ class SettingsService {
     unawaited(mirrorToDatabase());
   }
 
+  static const String builtInCloudBaseUrl = String.fromEnvironment(
+    'CLOUD_BASE_URL',
+    defaultValue: 'https://secgo.akarin.moe',
+  );
+  static const String builtInCloudStoreId = String.fromEnvironment(
+    'CLOUD_STORE_ID',
+    defaultValue: 'default',
+  );
+  static const String builtInCloudEnrollKey = String.fromEnvironment(
+    'DEVICE_ENROLL_KEY',
+    defaultValue: 'secgo-enroll-v1-akarin-default-2026',
+  );
+
   // ==================== CloudServer Pairing Settings ====================
 
-  bool isCloudEnabled() => _store.getBool(_cloudEnabledKey) ?? false;
+  bool isCloudEnabled() => _store.getBool(_cloudEnabledKey) ?? true;
 
-  String getCloudBaseUrl() =>
-      (_store.getString(_cloudBaseUrlKey) ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+  String getCloudBaseUrl() {
+    final v = (_store.getString(_cloudBaseUrlKey) ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+    return v.isNotEmpty ? v : builtInCloudBaseUrl;
+  }
 
   String getCloudStoreId() {
     final v = _store.getString(_cloudStoreIdKey)?.trim();
-    return (v == null || v.isEmpty) ? 'default' : v;
+    return (v == null || v.isEmpty) ? builtInCloudStoreId : v;
   }
 
   String getCloudDeviceToken() => (_store.getString(_cloudDeviceTokenKey) ?? '').trim();
+
+  String getCloudEnrollKey() => builtInCloudEnrollKey;
 
   int getCloudConfigRev() => _store.getInt(_cloudConfigRevKey) ?? 0;
 
@@ -269,6 +286,13 @@ class SettingsService {
     return isCloudEnabled() &&
         (base.startsWith('http://') || base.startsWith('https://')) &&
         token.isNotEmpty;
+  }
+
+  bool canAutoEnrollCloud() {
+    final base = getCloudBaseUrl();
+    return isCloudEnabled() &&
+        (base.startsWith('http://') || base.startsWith('https://')) &&
+        getCloudEnrollKey().isNotEmpty;
   }
 
   Future<void> saveCloudPairing({

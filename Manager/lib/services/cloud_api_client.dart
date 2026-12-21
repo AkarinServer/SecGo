@@ -152,6 +152,87 @@ class CloudOrderSummary {
   }
 }
 
+class CloudStoreInfo {
+  final String storeId;
+  final String label;
+  final int createdAt;
+  final int lastSeenAt;
+
+  const CloudStoreInfo({
+    required this.storeId,
+    required this.label,
+    required this.createdAt,
+    required this.lastSeenAt,
+  });
+
+  factory CloudStoreInfo.fromJson(Map<String, dynamic> json) {
+    return CloudStoreInfo(
+      storeId: json['storeId']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      lastSeenAt: (json['lastSeenAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class CloudAdminSessionInfo {
+  final String device;
+  final String subject;
+  final String label;
+  final String provider;
+  final String role;
+  final int createdAt;
+  final int expires;
+
+  const CloudAdminSessionInfo({
+    required this.device,
+    required this.subject,
+    required this.label,
+    required this.provider,
+    required this.role,
+    required this.createdAt,
+    required this.expires,
+  });
+
+  factory CloudAdminSessionInfo.fromJson(Map<String, dynamic> json) {
+    return CloudAdminSessionInfo(
+      device: json['device']?.toString() ?? '',
+      subject: json['subject']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      provider: json['provider']?.toString() ?? '',
+      role: json['role']?.toString() ?? 'admin',
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      expires: (json['expires'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class CloudPitrBookmarkInfo {
+  final String bookmark;
+  final String label;
+  final String createdBy;
+  final int? targetTimestampMs;
+  final int createdAt;
+
+  const CloudPitrBookmarkInfo({
+    required this.bookmark,
+    required this.label,
+    required this.createdBy,
+    this.targetTimestampMs,
+    required this.createdAt,
+  });
+
+  factory CloudPitrBookmarkInfo.fromJson(Map<String, dynamic> json) {
+    return CloudPitrBookmarkInfo(
+      bookmark: json['bookmark']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      createdBy: json['createdBy']?.toString() ?? '',
+      targetTimestampMs: (json['targetTimestampMs'] as num?)?.toInt(),
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// Pure-Dart (Web WASM + Native) typed client for SecGo CloudServer on Cloudflare Workers.
 class CloudApiClient {
   final CloudAuthService _auth;
@@ -184,19 +265,99 @@ class CloudApiClient {
         .replace(queryParameters: query);
   }
 
-  /// Opens a real-time Hibernation WebSocket stream for the active store.
-  /// Works on both Flutter Web (via `?token=` query param) and Native.
-  WebSocketChannel connectStoreWebSocket() {
+  /// Requests a short-lived single-use WS ticket via Bearer header so long-lived admin tokens
+  /// are never exposed in WebSocket URLs, then opens the store Hibernation WebSocket stream.
+  Future<WebSocketChannel> connectStoreWebSocket() async {
     final s = _requireSession();
-    final httpUri = _storeUri(s, '/ws', {'token': s.token});
+    final resp = await _client
+        .post(_storeUri(s, '/ws-ticket'), headers: _authHeaders(s))
+        .timeout(const Duration(seconds: 10));
+    _throwIfFailed(resp);
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final ticket = data['ticket']?.toString() ?? '';
+    if (ticket.isEmpty) {
+      throw StateError('Missing ws ticket from CloudServer');
+    }
+    final httpUri = _storeUri(s, '/ws', {'ticket': ticket});
     final wsUri = httpUri.replace(scheme: httpUri.scheme == 'https' ? 'wss' : 'ws');
     return WebSocketChannel.connect(wsUri);
+  }
+
+  // ==================== Stores & Admin Sessions ====================
+
+  Future<List<CloudStoreInfo>> listStores() async {
+    final s = _requireSession();
+    final resp = await _client
+        .get(Uri.parse('${s.baseUrl}/api/stores'), headers: _authHeaders(s))
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final list = data['stores'] is List ? data['stores'] as List : const [];
+    return list
+        .whereType<Map>()
+        .map((m) => CloudStoreInfo.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+  }
+
+  Future<void> createStore({required String storeId, String label = ''}) async {
+    final s = _requireSession();
+    final resp = await _client
+        .post(
+          Uri.parse('${s.baseUrl}/api/stores'),
+          headers: _authHeaders(s, contentType: 'application/json'),
+          body: jsonEncode({'storeId': storeId.trim(), 'label': label.trim()}),
+        )
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+  }
+
+  Future<({List<CloudAdminSessionInfo> sessions, String currentDevice})> listSessions() async {
+    final s = _requireSession();
+    final resp = await _client
+        .get(Uri.parse('${s.baseUrl}/api/sessions'), headers: _authHeaders(s))
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final list = data['sessions'] is List ? data['sessions'] as List : const [];
+    return (
+      sessions: list
+          .whereType<Map>()
+          .map((m) => CloudAdminSessionInfo.fromJson(Map<String, dynamic>.from(m)))
+          .toList(),
+      currentDevice: data['currentDevice']?.toString() ?? s.device,
+    );
+  }
+
+  Future<void> revokeSession(String device) async {
+    final s = _requireSession();
+    final resp = await _client
+        .delete(
+          Uri.parse('${s.baseUrl}/api/sessions/${Uri.encodeComponent(device)}'),
+          headers: _authHeaders(s),
+        )
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+  }
+
+  Future<int> revokeOtherSessions() async {
+    final s = _requireSession();
+    final resp = await _client
+        .post(
+          Uri.parse('${s.baseUrl}/api/sessions/revoke-others'),
+          headers: _authHeaders(s),
+        )
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    return (data['revoked'] as num?)?.toInt() ?? 0;
   }
 
   // ==================== Admin Allowlist Management ====================
 
   Future<
       ({
+        String role,
+        bool canManage,
         List<String> bootstrapGoogle,
         List<String> bootstrapMicrosoft,
         List<({String provider, String email, String addedBy, int addedAt})> dynamicEntries,
@@ -211,7 +372,10 @@ class CloudApiClient {
         ? Map<String, dynamic>.from(data['bootstrap'] as Map)
         : const <String, dynamic>{};
     final dynRaw = data['dynamic'] is List ? data['dynamic'] as List : const [];
+    final role = data['role']?.toString() ?? s.role;
     return (
+      role: role,
+      canManage: data['canManage'] == true || role == 'owner',
       bootstrapGoogle: (bootstrap['google'] is List)
           ? (bootstrap['google'] as List).map((e) => e.toString()).toList()
           : <String>[],
@@ -244,7 +408,7 @@ class CloudApiClient {
     _throwIfFailed(resp);
   }
 
-  Future<void> removeAdminAllowlistEmail({
+  Future<int> removeAdminAllowlistEmail({
     required String email,
     required String provider,
   }) async {
@@ -256,6 +420,12 @@ class CloudApiClient {
         .delete(uri, headers: _authHeaders(s))
         .timeout(const Duration(seconds: 12));
     _throwIfFailed(resp);
+    try {
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      return (data['revokedSessions'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
   }
 
   // ==================== Barcode Proxy (AliCloud cached on CloudServer) ====================
@@ -449,13 +619,17 @@ class CloudApiClient {
   Future<({List<Order> orders, CloudOrderSummary summary})> queryOrders({
     String? deviceId,
     int sinceMs = 0,
+    int? untilMs,
+    String? status,
     int limit = 200,
   }) async {
     final s = _requireSession();
     final query = <String, String>{
       'sinceMs': '$sinceMs',
       'limit': '$limit',
+      if (untilMs != null && untilMs > 0) 'untilMs': '$untilMs',
       if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
+      if (status != null && status.isNotEmpty) 'status': status,
     };
     final resp = await _client
         .get(_storeUri(s, '/orders', query), headers: _authHeaders(s))
@@ -527,7 +701,7 @@ class CloudApiClient {
     );
   }
 
-  // ==================== Payment QRs (R2) ====================
+  // ==================== Payment QRs ====================
 
   Future<({int rev, List<Map<String, dynamic>> items})> listDeviceQrs(String deviceId) async {
     final s = _requireSession();
@@ -597,7 +771,7 @@ class CloudApiClient {
     _throwIfFailed(resp);
   }
 
-  // ==================== Backups, OTA Presign & 30-Day PITR ====================
+  // ==================== Backups & 30-Day PITR ====================
 
   Future<List<CloudBackupInfo>> listBackups({String deviceId = 'all'}) async {
     final s = _requireSession();
@@ -633,33 +807,47 @@ class CloudApiClient {
     return data['url']?.toString() ?? '';
   }
 
-  Future<({String key, String url})> presignOta({
-    required String fileName,
-    String method = 'PUT',
-  }) async {
+  Future<void> deleteBackup(String deviceId, String backupId) async {
     final s = _requireSession();
     final resp = await _client
-        .post(
-          _storeUri(s, '/ota/presign'),
-          headers: _authHeaders(s, contentType: 'application/json'),
-          body: jsonEncode({'fileName': fileName, 'method': method}),
+        .delete(
+          _storeUri(
+            s,
+            '/devices/${Uri.encodeComponent(deviceId)}/backups/${Uri.encodeComponent(backupId)}',
+          ),
+          headers: _authHeaders(s),
+        )
+        .timeout(const Duration(seconds: 12));
+    _throwIfFailed(resp);
+  }
+
+  Future<List<CloudPitrBookmarkInfo>> listPitrBookmarks({int limit = 25}) async {
+    final s = _requireSession();
+    final resp = await _client
+        .get(
+          _storeUri(s, '/pitr/bookmarks', {'limit': '$limit'}),
+          headers: _authHeaders(s),
         )
         .timeout(const Duration(seconds: 12));
     _throwIfFailed(resp);
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
-    return (
-      key: data['key']?.toString() ?? '',
-      url: data['url']?.toString() ?? '',
-    );
+    final list = data['bookmarks'] is List ? data['bookmarks'] as List : const [];
+    return list
+        .whereType<Map>()
+        .map((m) => CloudPitrBookmarkInfo.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
   }
 
-  Future<String> createPitrBookmark({int? timestampMs}) async {
+  Future<String> createPitrBookmark({int? timestampMs, String? label}) async {
     final s = _requireSession();
     final resp = await _client
         .post(
           _storeUri(s, '/pitr/bookmark'),
           headers: _authHeaders(s, contentType: 'application/json'),
-          body: jsonEncode({'timestampMs': ?timestampMs}),
+          body: jsonEncode({
+            'timestampMs': ?timestampMs,
+            if (label != null && label.trim().isNotEmpty) 'label': label.trim(),
+          }),
         )
         .timeout(const Duration(seconds: 15));
     _throwIfFailed(resp);

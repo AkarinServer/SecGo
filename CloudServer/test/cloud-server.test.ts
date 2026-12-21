@@ -70,6 +70,7 @@ test("SecGo CloudServer end-to-end: OIDC, multi-store, WS remote reboot, field-m
             },
             ALLOWED_ORIGINS: { type: "text", value: "https://manager.secgo.example" },
             WORKER_SIGNING_SECRET: { type: "text", value: "test-worker-hmac-secret-32bytes" },
+            DEVICE_ENROLL_KEY: { type: "text", value: "test-enroll-secret-2026" },
             ALI_CLOUD_APP_CODE: { type: "text", value: "secret-alicloud-appcode" },
             ALI_CLOUD_BARCODE_URL: {
               type: "text",
@@ -457,4 +458,166 @@ test("SecGo CloudServer end-to-end: OIDC, multi-store, WS remote reboot, field-m
   assert.equal(bc2Json.name, "农夫山泉饮用天然水");
   assert.equal(bc2Json.source, "cache");
   assert.equal(aliCloudHits, 1);
+
+  // 11. Zero-config Device Auto-Enrollment + device self-sync config/QR + telemetry extra deep-merge
+  const badEnroll = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/devices/enroll",
+    {
+      method: "POST",
+      body: JSON.stringify({ enrollKey: "wrong-key", deviceId: "auto-kiosk-99" }),
+    },
+  );
+  assert.equal(badEnroll.status, 403);
+
+  const okEnroll = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/devices/enroll",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        enrollKey: "test-enroll-secret-2026",
+        deviceId: "auto-kiosk-99",
+        label: "Auto Kiosk 99",
+      }),
+    },
+  );
+  assert.equal(okEnroll.status, 200);
+  const { deviceToken: autoDevToken } = (await okEnroll.json()) as { deviceToken: string };
+
+  // Device pushes LAN-updated config using `/devices/me/config` (no 401 mismatch possible)
+  const devCfgPut = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/devices/me/config",
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${autoDevToken}` },
+      body: JSON.stringify({ config: { storeName: "百惠二店", themeMode: "dark" } }),
+    },
+  );
+  assert.equal(devCfgPut.status, 200);
+  const devCfgRead = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/devices/auto-kiosk-99/config",
+    { headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  assert.equal(devCfgRead.status, 200);
+  const devCfgBody = (await devCfgRead.json()) as { config: { storeName: string; themeMode: string } };
+  assert.equal(devCfgBody.config.storeName, "百惠二店");
+  assert.equal(devCfgBody.config.themeMode, "dark");
+
+  // Deep-merge telemetry.extra across Kiosk + Supervisor heartbeats
+  await mf.dispatchFetch("https://cloud.secgo.local/api/stores/default/device/heartbeat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${autoDevToken}` },
+    body: JSON.stringify({ agent: "kiosk", extra: { storeName: "百惠二店", lanPort: 8081 } }),
+  });
+  await mf.dispatchFetch("https://cloud.secgo.local/api/stores/default/device/heartbeat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${autoDevToken}` },
+    body: JSON.stringify({ agent: "supervisor", extra: { appOtaState: "idle", isDeviceOwner: true } }),
+  });
+  const mergedDevRes = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/devices",
+    { headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  const mergedDevList = (await mergedDevRes.json()) as {
+    devices: Array<{ deviceId: string; telemetry: { extra?: Record<string, unknown> } }>;
+  };
+  const auto99 = mergedDevList.devices.find((d) => d.deviceId === "auto-kiosk-99");
+  assert.equal(auto99?.telemetry.extra?.storeName, "百惠二店");
+  assert.equal(auto99?.telemetry.extra?.appOtaState, "idle");
+
+  // 12. Short-lived single-use WS ticket (succeeds once, rejected on replay)
+  const ticketRes = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/ws-ticket",
+    { method: "POST", headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  assert.equal(ticketRes.status, 200);
+  const { ticket } = (await ticketRes.json()) as { ticket: string };
+  const ticketWsRes = await mf.dispatchFetch(
+    `https://cloud.secgo.local/api/stores/default/ws?ticket=${encodeURIComponent(ticket)}`,
+    { headers: { Upgrade: "websocket" } },
+  );
+  assert.equal(ticketWsRes.status, 101);
+  ticketWsRes.webSocket!.accept();
+  ticketWsRes.webSocket!.close(1000, "done");
+
+  const replayWsRes = await mf.dispatchFetch(
+    `https://cloud.secgo.local/api/stores/default/ws?ticket=${encodeURIComponent(ticket)}`,
+    { headers: { Upgrade: "websocket" } },
+  );
+  assert.equal(replayWsRes.status, 401);
+
+  // 13. Full-range SQL order summary even when limit=1
+  const ordersLimited = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/stores/default/orders?limit=1",
+    { headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  const limitedJson = (await ordersLimited.json()) as {
+    orders: unknown[];
+    summary: { paidCount: number; totalRevenue: number };
+  };
+  assert.equal(limitedJson.orders.length, 1);
+  assert.equal(limitedJson.summary.paidCount, 2);
+  assert.equal(limitedJson.summary.totalRevenue, 30.5);
+
+  // 14. Known stores registry & Owner-only allowlist + session eviction on removal
+  const storesRes = await mf.dispatchFetch("https://cloud.secgo.local/api/stores", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(storesRes.status, 200);
+  const storesBody = (await storesRes.json()) as { stores: Array<{ storeId: string }> };
+  assert.ok(storesBody.stores.some((s) => s.storeId === "default"));
+
+  const addAllow = await mf.dispatchFetch("https://cloud.secgo.local/api/admin/allowlist", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ email: "clerk@example.com", provider: "google" }),
+  });
+  assert.equal(addAllow.status, 200);
+
+  const clerkJwt = await new SignJWT({
+    sub: "google-clerk-sub",
+    email: "clerk@example.com",
+    email_verified: true,
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "secgo-test" })
+    .setIssuer("https://accounts.google.com")
+    .setAudience("secgo-web-client")
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(privateKey);
+  const clerkLogin = await mf.dispatchFetch("https://cloud.secgo.local/api/session", {
+    method: "POST",
+    body: JSON.stringify({ provider: "google", idToken: clerkJwt, device: "clerk-web" }),
+  });
+  assert.equal(clerkLogin.status, 200);
+  const clerkSession = (await clerkLogin.json()) as { token: string; role: string };
+  assert.equal(clerkSession.role, "admin");
+
+  // Non-owner admin cannot modify allowlist (403)
+  const forbiddenAllow = await mf.dispatchFetch("https://cloud.secgo.local/api/admin/allowlist", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${clerkSession.token}` },
+    body: JSON.stringify({ email: "other@example.com", provider: "all" }),
+  });
+  assert.equal(forbiddenAllow.status, 403);
+
+  // Owner removes clerk -> clerk's active session is immediately revoked!
+  const rmAllow = await mf.dispatchFetch(
+    "https://cloud.secgo.local/api/admin/allowlist?provider=google&email=clerk%40example.com",
+    { method: "DELETE", headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  assert.equal(rmAllow.status, 200);
+  const rmJson = (await rmAllow.json()) as { revokedSessions: number };
+  assert.equal(rmJson.revokedSessions, 1);
+
+  const clerkAfter = await mf.dispatchFetch("https://cloud.secgo.local/api/stores/default/devices", {
+    headers: { Authorization: `Bearer ${clerkSession.token}` },
+  });
+  assert.equal(clerkAfter.status, 401);
+
+  // 15. Backup deletion
+  const delBk = await mf.dispatchFetch(
+    `https://cloud.secgo.local/api/stores/default/devices/hst-d1-01/backups/${backupId}`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  assert.equal(delBk.status, 200);
 });
