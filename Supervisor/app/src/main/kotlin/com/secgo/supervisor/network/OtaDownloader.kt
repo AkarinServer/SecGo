@@ -11,28 +11,34 @@ import java.net.URL
 
 object OtaDownloader {
     private const val TAG = "SecGoOtaDownloader"
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 30_000
-    private const val MANIFEST_TOTAL_TIMEOUT_MS = 45_000L
-    private const val DOWNLOAD_TOTAL_TIMEOUT_MS = 10 * 60_000L
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 20_000
+    private const val MANIFEST_PER_CANDIDATE_TIMEOUT_MS = 12_000L
+    private const val MANIFEST_TOTAL_TIMEOUT_MS = 60_000L
+    private const val DOWNLOAD_TOTAL_TIMEOUT_MS = 12 * 60_000L
+    // If a mirror averages under 20 KB/s after 15s and backup mirrors remain, fail over immediately.
+    private const val LOW_SPEED_GRACE_MS = 15_000L
+    private const val MIN_ACCEPTABLE_BYTES_PER_SEC = 20L * 1024L
     private const val MAX_MANIFEST_BYTES = 2L * 1024 * 1024
     private const val DEFAULT_MAX_DOWNLOAD_BYTES = 1536L * 1024 * 1024
 
     fun fetchManifest(manifestUrl: String, mirrorPrefix: String?): OtaManifest {
         val candidates = OtaPolicy.resolveCandidateUrls(listOf(manifestUrl), mirrorPrefix)
-        val deadlineMs = System.currentTimeMillis() + MANIFEST_TOTAL_TIMEOUT_MS
+        val overallDeadlineMs = System.currentTimeMillis() + MANIFEST_TOTAL_TIMEOUT_MS
         var lastError: Exception? = null
         for ((idx, url) in candidates.withIndex()) {
-            if (System.currentTimeMillis() >= deadlineMs) {
+            val now = System.currentTimeMillis()
+            if (now >= overallDeadlineMs) {
                 throw lastError ?: IOException("Manifest fetch exceeded overall timeout")
             }
+            val perCandidateDeadlineMs = minOf(overallDeadlineMs, now + MANIFEST_PER_CANDIDATE_TIMEOUT_MS)
             try {
-                val body = httpGetString(url, deadlineMs)
+                val body = httpGetString(url, perCandidateDeadlineMs)
                 return OtaManifest.parse(body)
             } catch (e: Exception) {
                 Log.w(TAG, "fetchManifest failed for $url: ${e.message}")
                 lastError = e
-                backoffBeforeNext(idx, candidates.size, deadlineMs)
+                backoffBeforeNext(idx, candidates.size, overallDeadlineMs)
             }
         }
         throw lastError ?: IOException("No valid manifest URL")
@@ -54,10 +60,18 @@ object OtaDownloader {
             if (System.currentTimeMillis() >= deadlineMs) {
                 throw lastError ?: IOException("Download exceeded overall timeout")
             }
+            val hasFallback = idx + 1 < candidates.size
             val partFile = File(destination.parentFile, "${destination.name}.part")
             try {
                 if (partFile.exists()) partFile.delete()
-                httpDownloadToFile(url, partFile, deadlineMs, maxBytes, onProgress)
+                httpDownloadToFile(
+                    urlStr = url,
+                    target = partFile,
+                    deadlineMs = deadlineMs,
+                    maxBytes = maxBytes,
+                    enforceMinSpeed = hasFallback,
+                    onProgress = onProgress,
+                )
                 if (destination.exists()) destination.delete()
                 if (!partFile.renameTo(destination)) {
                     partFile.copyTo(destination, overwrite = true)
@@ -123,6 +137,7 @@ object OtaDownloader {
         target: File,
         deadlineMs: Long,
         maxBytes: Long,
+        enforceMinSpeed: Boolean,
         onProgress: ((Long, Long) -> Unit)?,
     ) {
         val conn = openConnectionWithRedirects(urlStr, deadlineMs)
@@ -131,17 +146,23 @@ object OtaDownloader {
             if (code !in 200..299) {
                 throw IOException("HTTP $code for $urlStr")
             }
+            val contentType = conn.contentType?.lowercase().orEmpty()
+            if (contentType.contains("text/html")) {
+                throw IOException("Unexpected HTML response from mirror for $urlStr")
+            }
             val total = conn.contentLengthLong
             if (maxBytes > 0L && total > maxBytes) {
                 throw IOException("Content length $total exceeds limit $maxBytes")
             }
+            val startedAtMs = System.currentTimeMillis()
             var downloaded = 0L
             var lastReported = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(target).use { output ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
-                        if (System.currentTimeMillis() >= deadlineMs) {
+                        val now = System.currentTimeMillis()
+                        if (now >= deadlineMs) {
                             throw IOException("Download timed out for $urlStr")
                         }
                         val n = input.read(buf)
@@ -149,6 +170,15 @@ object OtaDownloader {
                         downloaded += n
                         if (maxBytes > 0L && downloaded > maxBytes) {
                             throw IOException("Downloaded size exceeded limit $maxBytes")
+                        }
+                        if (enforceMinSpeed) {
+                            val elapsedMs = System.currentTimeMillis() - startedAtMs
+                            if (elapsedMs >= LOW_SPEED_GRACE_MS) {
+                                val bytesPerSec = (downloaded * 1000L) / elapsedMs
+                                if (bytesPerSec < MIN_ACCEPTABLE_BYTES_PER_SEC) {
+                                    throw IOException("Mirror too slow (${bytesPerSec / 1024} KB/s) for $urlStr; failing over")
+                                }
+                            }
                         }
                         output.write(buf, 0, n)
                         if (onProgress != null && (downloaded - lastReported >= 256 * 1024 || downloaded == total)) {
@@ -158,6 +188,9 @@ object OtaDownloader {
                     }
                     output.fd.sync()
                 }
+            }
+            if (downloaded == 0L) {
+                throw IOException("Empty response body for $urlStr")
             }
         } finally {
             conn.disconnect()
