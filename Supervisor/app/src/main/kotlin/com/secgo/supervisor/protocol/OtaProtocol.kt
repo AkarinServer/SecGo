@@ -215,17 +215,60 @@ data class KioskHeartbeat(
 
 object OtaPolicy {
     /**
-     * Builds ordered candidate download URLs. If [mirrorPrefix] is non-empty and a URL points to
-     * GitHub, the mirrored URL is tried first and the original URL is kept as fallback.
+     * Built-in GitHub release accelerator mirrors tried in order when downloading from GitHub,
+     * with automatic failover to the next mirror and finally direct GitHub.
+     * All downloaded packages are verified against expected SHA-256 + matching APK signing cert.
      */
-    fun resolveCandidateUrls(urls: List<String>, mirrorPrefix: String?): List<String> {
-        val prefix = mirrorPrefix?.trim()?.trimEnd('/').orEmpty()
+    val DEFAULT_GITHUB_MIRRORS: List<String> = listOf(
+        "https://cdn.gh-proxy.org",
+        "https://edgeone.gh-proxy.org",
+        "https://hk.gh-proxy.org",
+        "https://gh-proxy.com",
+    )
+
+    /**
+     * Parses one or more mirror prefixes separated by commas, semicolons, or whitespace.
+     */
+    fun parseMirrorPrefixes(mirrorPrefix: String?): List<String> {
+        val raw = mirrorPrefix?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        return raw.split(Regex("[,;\\s]+"))
+            .map { it.trim().trimEnd('/') }
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            .distinct()
+    }
+
+    /**
+     * Builds ordered candidate download URLs:
+     * 1. Custom mirror prefix(es) from [mirrorPrefix] (comma/newline separated)
+     * 2. Built-in [DEFAULT_GITHUB_MIRRORS] (unless [mirrorPrefix] is "direct"/"none" or [includeDefaultMirrors] is false)
+     * 3. Original direct URL as final fallback
+     */
+    fun resolveCandidateUrls(
+        urls: List<String>,
+        mirrorPrefix: String?,
+        includeDefaultMirrors: Boolean = true,
+    ): List<String> {
+        val rawTrim = mirrorPrefix?.trim()?.lowercase().orEmpty()
+        val disableDefaults = rawTrim == "direct" || rawTrim == "none" || rawTrim == "off"
+        val customMirrors = parseMirrorPrefixes(mirrorPrefix)
+        val effectiveMirrors = LinkedHashSet<String>().apply {
+            addAll(customMirrors)
+            if (includeDefaultMirrors && !disableDefaults) {
+                addAll(DEFAULT_GITHUB_MIRRORS)
+            }
+        }
+
         val result = LinkedHashSet<String>()
         for (raw in urls) {
             val u = raw.trim()
             if (u.isEmpty()) continue
-            if (prefix.isNotEmpty() && isGithubUrl(u) && !u.startsWith(prefix)) {
-                result.add("$prefix/$u")
+            if (isGithubUrl(u)) {
+                for (prefix in effectiveMirrors) {
+                    if (!u.startsWith(prefix)) {
+                        result.add("$prefix/$u")
+                    }
+                }
             }
             result.add(u)
         }

@@ -1109,6 +1109,9 @@ class SupervisorDaemonService : Service() {
                     "extra",
                     JSONObject()
                         .put("appOtaState", appOtaState.wireValue)
+                        .put("appOtaDetail", appOtaDetail)
+                        .put("lastError", config.lastError ?: "")
+                        .put("mirrorPrefix", config.mirrorPrefix)
                         .put("watchdogPaused", System.currentTimeMillis() < config.maintenancePauseUntilMs)
                         .put("isDeviceOwner", apkInstaller.isDeviceOwner()),
                 )

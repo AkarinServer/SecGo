@@ -58,20 +58,23 @@ class OtaProtocolTest {
     }
 
     @Test
-    fun resolvesMirrorPrefixWithOriginalFallback() {
-        val urls = listOf(
-            "https://github.com/AkarinServer/SecGo/releases/latest/download/ota-manifest.json",
-            "http://192.168.31.10/ota/ota-manifest.json",
+    fun resolvesMultiMirrorPrefixesWithBuiltinAndOriginalFallback() {
+        val ghUrl = "https://github.com/AkarinServer/SecGo/releases/latest/download/ota-manifest.json"
+        val lanUrl = "http://192.168.31.10/ota/ota-manifest.json"
+        val urls = listOf(ghUrl, lanUrl)
+
+        val resolved = OtaPolicy.resolveCandidateUrls(
+            urls,
+            "https://m1.example.com/, https://m2.example.com",
         )
-        val resolved = OtaPolicy.resolveCandidateUrls(urls, "https://ghproxy.example.com/")
-        assertEquals(
-            listOf(
-                "https://ghproxy.example.com/https://github.com/AkarinServer/SecGo/releases/latest/download/ota-manifest.json",
-                "https://github.com/AkarinServer/SecGo/releases/latest/download/ota-manifest.json",
-                "http://192.168.31.10/ota/ota-manifest.json",
-            ),
-            resolved,
-        )
+        assertEquals("https://m1.example.com/$ghUrl", resolved[0])
+        assertEquals("https://m2.example.com/$ghUrl", resolved[1])
+        assertTrue(resolved.contains("${OtaPolicy.DEFAULT_GITHUB_MIRRORS.first()}/$ghUrl"))
+        assertEquals(ghUrl, resolved[resolved.size - 2])
+        assertEquals(lanUrl, resolved.last())
+
+        val directOnly = OtaPolicy.resolveCandidateUrls(urls, "direct")
+        assertEquals(listOf(ghUrl, lanUrl), directOnly)
     }
 
     @Test

@@ -842,8 +842,8 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                   TextField(
                     controller: mirrorCtrl,
                     decoration: const InputDecoration(
-                      labelText: '镜像加速前缀（可选）',
-                      hintText: '例如 https://ghfast.top/',
+                      labelText: '镜像前缀（多个用逗号分隔，留空自动内置轮询）',
+                      hintText: 'https://cdn.gh-proxy.org, https://edgeone.gh-proxy.org',
                       border: OutlineInputBorder(),
                     ),
                   ),
