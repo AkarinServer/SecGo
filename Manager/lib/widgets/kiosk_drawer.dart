@@ -119,35 +119,32 @@ class _KioskDrawerState extends State<KioskDrawer> {
           ),
           child: Row(
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: p.brandTint,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: p.brandBorder),
-                ),
-                alignment: Alignment.center,
-                child: Icon(Icons.devices_other_rounded, size: 18, color: p.brand),
-              ),
+              const SecGoLogoMark(size: 22),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.pairedKiosks,
-                      style: TextStyle(
-                        color: p.ink,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      '${kiosks.length} 台局域网设备',
-                      style: TextStyle(color: p.ink3, fontSize: 11.5),
-                    ),
-                  ],
+                child: Text(
+                  '局域网终端',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: p.subtle,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '${kiosks.length}',
+                  style: TextStyle(
+                    color: p.ink2,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ),
             ],
@@ -160,8 +157,7 @@ class _KioskDrawerState extends State<KioskDrawer> {
                     padding: const EdgeInsets.all(20),
                     child: ManagerEmptyState(
                       icon: Icons.point_of_sale_outlined,
-                      title: l10n.noKiosksPaired,
-                      subtitle: '点击下方添加局域网收银机，或直接进入云端控制台远程管理。',
+                      title: '暂无终端',
                     ),
                   ),
                 )

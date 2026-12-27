@@ -1,0 +1,3201 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SecGo — Minimalist UI Redesign Demo</title>
+<style>
+  /* ==========================================================================
+     SecGo Unified Architectural Design Tokens
+     Zero-fluff · Layout-driven · Shared across Kiosk, Web Console & Mobile
+     ========================================================================== */
+  :root, [data-theme="light"] {
+    --canvas: #F5F5F2;
+    --bg: #FFFFFF;
+    --panel: #F3F3EF;
+    --card: #FFFFFF;
+    --subtle: #EAEAE5;
+    --hover: #F0F0EC;
+
+    --ink: #111214;
+    --ink-2: #555861;
+    --ink-3: #8C909B;
+
+    --line: #E3E3DD;
+    --line-strong: #C9C9C1;
+    --rule: #18181B;
+
+    --brand: #EC5E12;
+    --brand-hover: #D84F08;
+    --brand-tint: #FFF4EC;
+    --brand-border: #FAD3BA;
+    --brand-ink: #FFFFFF;
+
+    --ok: #118A4B;
+    --ok-tint: #ECF8F1;
+    --warn: #C96A09;
+    --warn-tint: #FFF7EB;
+    --err: #D13426;
+    --err-tint: #FEF1F0;
+    --info: #2563EB;
+    --info-tint: #EFF6FF;
+
+    --wechat: #07C160;
+    --alipay: #1677FF;
+
+    --disabled-bg: #E7E7E2;
+    --disabled-ink: #9A9CA3;
+    --press-bg: #141416;
+    --press-ink: #FFFFFF;
+
+    --shadow-frame: 0 24px 64px -20px rgba(17, 18, 20, 0.16), 0 0 0 1px rgba(17, 18, 20, 0.08);
+    --shadow-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.24);
+    --scrim: rgba(12, 13, 16, 0.56);
+  }
+
+  [data-theme="dark"] {
+    --canvas: #0E1015;
+    --bg: #13151B;
+    --panel: #191C24;
+    --card: #1F232D;
+    --subtle: #282D3A;
+    --hover: #252A36;
+
+    --ink: #F3F4F6;
+    --ink-2: #A0A8B8;
+    --ink-3: #6F7789;
+
+    --line: #2B313F;
+    --line-strong: #3E4659;
+    --rule: #4A5368;
+
+    --brand: #F56B1E;
+    --brand-hover: #FF7B32;
+    --brand-tint: rgba(245, 107, 30, 0.15);
+    --brand-border: rgba(245, 107, 30, 0.42);
+    --brand-ink: #FFFFFF;
+
+    --ok: #22C55E;
+    --ok-tint: rgba(34, 197, 94, 0.14);
+    --warn: #F59E0B;
+    --warn-tint: rgba(245, 158, 11, 0.14);
+    --err: #F87171;
+    --err-tint: rgba(248, 113, 113, 0.15);
+    --info: #60A5FA;
+    --info-tint: rgba(96, 165, 250, 0.15);
+
+    --disabled-bg: #252A35;
+    --disabled-ink: #5A6274;
+    --press-bg: #F3F4F6;
+    --press-ink: #13151B;
+
+    --shadow-frame: 0 28px 72px -18px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-modal: 0 28px 64px -10px rgba(0, 0, 0, 0.65);
+    --scrim: rgba(0, 0, 0, 0.68);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Inter", sans-serif;
+    background: var(--canvas);
+    color: var(--ink);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+
+  .mono {
+    font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  button, input, select {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    outline: none;
+  }
+  button { cursor: pointer; user-select: none; }
+
+  /* ==========================================================================
+     Top Demo Switcher Chrome (Outside Product UI)
+     ========================================================================== */
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    height: 52px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    gap: 12px;
+  }
+  .demo-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    font-size: 14px;
+    letter-spacing: -0.02em;
+  }
+  .demo-tabs {
+    display: flex;
+    align-items: center;
+    background: var(--panel);
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .demo-tab {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.14s ease;
+  }
+  .demo-tab:hover { color: var(--ink); }
+  .demo-tab.active {
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .demo-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .demo-chip {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.12s;
+  }
+  .demo-chip:hover { border-color: var(--line-strong); color: var(--ink); }
+  .demo-chip.accent {
+    background: var(--brand-tint);
+    border-color: var(--brand-border);
+    color: var(--brand);
+  }
+  .demo-chip.accent:hover { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+  /* Stage Container */
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    overflow: auto;
+  }
+  .view-panel { display: none; width: 100%; }
+  .view-panel.active { display: flex; justify-content: center; }
+
+  /* ==========================================================================
+     Shared Primitives
+     ========================================================================== */
+  .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .icon-sm { width: 15px; height: 15px; }
+  .icon-lg { width: 22px; height: 22px; }
+
+  .dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; }
+  .dot-sq { width: 7px; height: 7px; border-radius: 1px; flex-shrink: 0; }
+  .dot-ok { background: var(--ok); }
+  .dot-warn { background: var(--warn); }
+  .dot-err { background: var(--err); }
+  .dot-brand { background: var(--brand); }
+  .dot-muted { background: var(--ink-3); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill-ok { color: var(--ok); background: var(--ok-tint); }
+  .pill-warn { color: var(--warn); background: var(--warn-tint); }
+  .pill-err { color: var(--err); background: var(--err-tint); }
+  .pill-brand { color: var(--brand); background: var(--brand-tint); }
+  .pill-info { color: var(--info); background: var(--info-tint); }
+  .pill-muted { color: var(--ink-2); background: var(--subtle); }
+
+  /* Crisp Toast */
+  .toast-wrap {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 999;
+    pointer-events: none;
+  }
+  .toast {
+    background: var(--press-bg);
+    color: var(--press-ink);
+    padding: 9px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: all 0.18s ease;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.22);
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ==========================================================================
+     1. KIOSK VIEW (16:9 Architectural Hardware Terminal)
+     ========================================================================== */
+  .kiosk-shell {
+    position: relative;
+    width: 100%;
+    max-width: 1180px;
+    aspect-ratio: 16 / 9;
+    min-height: 620px;
+    background: var(--bg);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--shadow-frame);
+    border: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Kiosk Top Bar (54px) */
+  .k-topbar {
+    height: 54px;
+    flex-shrink: 0;
+    background: var(--bg);
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .k-top-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-left: 20px;
+  }
+  .k-store-name {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .k-unit-badge {
+    padding: 3px 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink-2);
+    letter-spacing: 0.08em;
+    transition: background 0.1s;
+  }
+  .k-unit-badge:active { background: var(--press-bg); color: var(--press-ink); }
+
+  .k-top-right {
+    display: flex;
+    align-items: center;
+    height: 100%;
+  }
+  .k-status-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 16px;
+    height: 100%;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+    border-left: 1px solid var(--line);
+  }
+  .k-clock {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .k-clear-btn {
+    height: 100%;
+    padding: 0 22px;
+    border-left: 1px solid var(--rule);
+    background: var(--card);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: all 0.08s;
+  }
+  .k-clear-btn:hover:not(:disabled) { background: var(--subtle); }
+  .k-clear-btn:active:not(:disabled) { background: var(--press-bg); color: var(--press-ink); }
+  .k-clear-btn:disabled {
+    background: var(--panel);
+    color: var(--disabled-ink);
+    border-left-color: var(--line);
+    cursor: default;
+  }
+
+  /* Kiosk Main Split */
+  .k-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .k-left {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--bg);
+    position: relative;
+  }
+  .k-right {
+    width: 348px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-left: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Kiosk Ticker (Minimal 1-line transient feedback) */
+  .k-ticker {
+    height: 36px;
+    padding: 0 22px;
+    background: var(--ok-tint);
+    border-bottom: 1px solid rgba(17, 138, 75, 0.28);
+    color: var(--ok);
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .k-ticker.show { display: flex; }
+  .k-ticker.err { background: var(--err-tint); border-bottom-color: rgba(209, 52, 38, 0.3); color: var(--err); }
+  .k-ticker-left { display: flex; align-items: center; gap: 9px; }
+
+  /* Kiosk Empty State (Zero fluff!) */
+  .k-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 32px;
+  }
+  .k-scan-visual {
+    position: relative;
+    width: 204px;
+    height: 118px;
+  }
+  .k-scan-laser {
+    position: absolute;
+    left: 22px;
+    right: 22px;
+    height: 3px;
+    background: var(--brand);
+    box-shadow: 0 0 12px rgba(236, 94, 18, 0.45);
+    animation: scanSweep 2.4s ease-in-out infinite;
+  }
+  @keyframes scanSweep {
+    0%, 100% { top: 28px; opacity: 0.85; }
+    50% { top: 86px; opacity: 1; }
+  }
+  .k-empty-title {
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+  }
+  .k-pay-marks {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    color: var(--ink-3);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .k-pay-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .k-pay-sq {
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+  }
+
+  /* Kiosk Cart Ledger */
+  .k-ledger {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .k-ledger-head {
+    height: 38px;
+    padding: 0 22px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 1fr 76px 120px 90px 36px;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-3);
+  }
+  .k-ledger-rows {
+    flex: 1;
+    overflow-y: auto;
+  }
+  .k-row {
+    min-height: 74px;
+    padding: 12px 22px;
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 1fr 76px 120px 90px 36px;
+    align-items: center;
+    gap: 10px;
+    position: relative;
+    transition: background 0.12s;
+  }
+  .k-row.latest { background: var(--brand-tint); }
+  .k-row.latest::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 4px;
+    background: var(--brand);
+  }
+  .k-item-name {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .k-item-spec {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 2px;
+  }
+  .k-unit-price {
+    text-align: right;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .k-stepper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .k-step-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    border: 1px solid var(--line-strong);
+    background: var(--card);
+    color: var(--ink);
+    font-size: 19px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.06s;
+  }
+  .k-step-btn:active { background: var(--press-bg); color: var(--press-ink); border-color: var(--press-bg); }
+  .k-step-qty {
+    width: 34px;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .k-sub-price {
+    text-align: right;
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .k-row.latest .k-sub-price { color: var(--brand); }
+  .k-rm-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    color: var(--ink-3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto;
+    transition: all 0.08s;
+  }
+  .k-rm-btn:hover { color: var(--err); border-color: var(--err); background: var(--err-tint); }
+
+  /* Kiosk Right Console */
+  .k-keys {
+    flex: 1;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .k-key-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .k-hw-key {
+    height: 108px;
+    padding: 14px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    text-align: left;
+    transition: all 0.07s;
+  }
+  .k-hw-key:hover { border-color: var(--ink-2); }
+  .k-hw-key:active { background: var(--press-bg); color: var(--press-ink); border-color: var(--press-bg); }
+  .k-hw-key-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .k-hw-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink);
+  }
+  .k-hw-icon.brand {
+    background: var(--brand-tint);
+    border-color: var(--brand-border);
+    color: var(--brand);
+  }
+  .k-hw-key:active .k-hw-icon {
+    background: rgba(255,255,255,0.14);
+    border-color: transparent;
+    color: var(--press-ink);
+  }
+  .k-hw-label {
+    font-size: 16.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .k-count-badge {
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .k-bag-key {
+    height: 58px;
+    padding: 0 14px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: all 0.07s;
+  }
+  .k-bag-key:hover { border-color: var(--ink-2); }
+  .k-bag-key:active { background: var(--press-bg); color: var(--press-ink); border-color: var(--press-bg); }
+  .k-bag-key:active .k-hw-icon { background: rgba(255,255,255,0.14); border-color: transparent; color: var(--press-ink); }
+  .k-bag-mid { flex: 1; display: flex; align-items: baseline; gap: 8px; }
+  .k-bag-price { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+  .k-bag-pill {
+    padding: 3px 9px;
+    border-radius: 3px;
+    border: 1px solid var(--line-strong);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .k-bag-pill.active {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+
+  /* Kiosk Checkout Footer */
+  .k-checkout {
+    padding: 16px;
+    background: var(--card);
+    border-top: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .k-total-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  .k-total-count {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-2);
+    padding-bottom: 4px;
+  }
+  .k-total-count strong { color: var(--ink); font-size: 18px; }
+  .split-price {
+    display: inline-flex;
+    align-items: baseline;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+  }
+  .split-price .sym { font-size: 20px; margin-right: 2px; font-weight: 700; }
+  .split-price .int { font-size: 46px; }
+  .split-price .dec { font-size: 23px; opacity: 0.78; font-weight: 700; }
+  .split-price.muted { color: var(--disabled-ink); }
+
+  .k-pay-cta {
+    height: 64px;
+    padding: 0 22px;
+    border-radius: 6px;
+    background: var(--brand);
+    color: var(--brand-ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.04em;
+    transition: background 0.08s;
+  }
+  .k-pay-cta:hover:not(:disabled) { background: var(--brand-hover); }
+  .k-pay-cta:disabled {
+    background: var(--disabled-bg);
+    color: var(--disabled-ink);
+    cursor: default;
+  }
+
+  /* Kiosk Payment Overlay Screen */
+  .k-overlay-screen {
+    position: absolute;
+    inset: 0;
+    background: var(--bg);
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+  }
+  .k-overlay-screen.open { display: flex; }
+
+  .k-pay-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .k-pay-left {
+    width: 390px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+  }
+  .k-pay-amount-box {
+    padding: 26px 24px 20px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+  }
+  .k-pay-amount-box .split-price { color: var(--brand); }
+  .k-listen-bar {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 4px;
+    background: var(--ok-tint);
+    border: 1px solid rgba(17, 138, 75, 0.25);
+    color: var(--ok);
+  }
+  .k-listen-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .k-listen-track {
+    margin-top: 8px;
+    height: 3px;
+    background: rgba(17, 138, 75, 0.16);
+    overflow: hidden;
+  }
+  .k-listen-fill {
+    height: 100%;
+    background: var(--ok);
+    width: 96%;
+    transition: width 1s linear;
+  }
+  .k-pay-items {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 24px;
+    background: var(--bg);
+  }
+  .k-pay-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px;
+  }
+  .k-pay-item:last-child { border-bottom: none; }
+
+  .k-pay-right {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 28px;
+  }
+  .k-qr-pair {
+    display: flex;
+    gap: 28px;
+    align-items: stretch;
+  }
+  .k-qr-card {
+    width: 244px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .k-qr-head {
+    width: 100%;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+  }
+  .k-qr-head.wx { background: var(--wechat); }
+  .k-qr-head.ali { background: var(--alipay); }
+  .k-qr-box {
+    padding: 20px;
+    background: #FFFFFF;
+    margin: 18px;
+    border-radius: 4px;
+    border: 1px solid #EAEAE6;
+  }
+  .k-sim-pay-btn {
+    padding: 9px 18px;
+    border-radius: 4px;
+    border: 1px dashed var(--ok);
+    background: var(--ok-tint);
+    color: var(--ok);
+    font-size: 13px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .k-sim-pay-btn:hover { background: var(--ok); color: #fff; }
+
+  /* Kiosk Success Overlay */
+  .k-success {
+    position: absolute;
+    inset: 0;
+    background: var(--bg);
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+  .k-success.open { display: flex; }
+  .k-success-check {
+    width: 76px;
+    height: 76px;
+    border-radius: 8px;
+    background: var(--ok-tint);
+    border: 2px solid var(--ok);
+    color: var(--ok);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Kiosk Standby Screen (Ultra-calm) */
+  .k-standby {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: linear-gradient(180deg, #161920 0%, #0E1015 100%);
+    color: #F3F4F6;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+    cursor: pointer;
+  }
+  .k-standby.open { display: flex; }
+  .k-standby-hero {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+  }
+  .k-standby-sep { width: 1px; height: 74px; background: #2D323E; }
+  .k-standby-clock { font-size: 68px; font-weight: 200; letter-spacing: -0.03em; line-height: 1; }
+  .k-standby-cta {
+    height: 54px;
+    padding: 0 32px;
+    border-radius: 6px;
+    background: #F56B1E;
+    color: #fff;
+    font-size: 17px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* Kiosk Modals (No-Barcode & Manual Barcode) */
+  .k-modal-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--scrim);
+    z-index: 25;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .k-modal-scrim.open { display: flex; }
+  .k-nb-modal {
+    width: 920px;
+    max-width: 100%;
+    height: 510px;
+    background: var(--panel);
+    border: 2px solid var(--rule);
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--shadow-modal);
+  }
+  .k-nb-head {
+    height: 54px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 20px;
+  }
+  .k-nb-search {
+    height: 34px;
+    width: 210px;
+    padding: 0 10px 0 32px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .k-nb-done {
+    height: 54px;
+    padding: 0 28px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+  }
+  .k-nb-body { flex: 1; display: flex; min-height: 0; }
+  .k-nb-cats {
+    width: 152px;
+    background: var(--bg);
+    border-right: 1px solid var(--rule);
+    overflow-y: auto;
+  }
+  .k-nb-cat {
+    width: 100%;
+    height: 48px;
+    padding: 0 18px;
+    text-align: left;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-2);
+    border-bottom: 1px solid var(--line);
+    position: relative;
+  }
+  .k-nb-cat.active { background: var(--brand-tint); color: var(--brand); }
+  .k-nb-cat.active::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--brand);
+  }
+  .k-nb-grid {
+    flex: 1;
+    padding: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    align-content: start;
+    overflow-y: auto;
+  }
+  .k-nb-card {
+    height: 116px;
+    padding: 14px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .k-nb-card.selected { background: var(--brand-tint); border-color: var(--brand); border-width: 1.5px; }
+  .k-nb-card-name { font-size: 16px; font-weight: 800; line-height: 1.25; }
+  .k-nb-card-foot { display: flex; align-items: center; justify-content: space-between; }
+  .k-nb-card-price { font-size: 18px; font-weight: 800; }
+  .k-nb-card.selected .k-nb-card-price { color: var(--brand); }
+
+  /* Manual Barcode Keypad Modal */
+  .k-pad-modal {
+    width: 380px;
+    background: var(--card);
+    border: 2px solid var(--rule);
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: var(--shadow-modal);
+  }
+  .k-pad-display {
+    padding: 18px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    min-height: 66px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .k-pad-grid {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .k-pad-key {
+    height: 52px;
+    border-radius: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .k-pad-key:active { background: var(--press-bg); color: var(--press-ink); }
+  .k-pad-key.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+  /* ==========================================================================
+     2. MANAGER WEB CONSOLE (Architectural Swiss SaaS Workspace)
+     ========================================================================== */
+  .web-shell {
+    position: relative;
+    width: 100%;
+    max-width: 1240px;
+    height: 760px;
+    background: var(--canvas);
+    border-radius: 10px;
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-frame);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .w-header {
+    height: 52px;
+    flex-shrink: 0;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .w-header-left { display: flex; align-items: center; gap: 12px; }
+  .w-store-select {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .w-store-select:hover { border-color: var(--line-strong); }
+  .w-header-right { display: flex; align-items: center; gap: 8px; }
+  .w-icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-2);
+    transition: all 0.12s;
+  }
+  .w-icon-btn:hover { background: var(--subtle); color: var(--ink); }
+
+  .w-body { flex: 1; display: flex; min-height: 0; }
+
+  /* Left Slim Rail */
+  .w-rail {
+    width: 80px;
+    flex-shrink: 0;
+    background: var(--card);
+    border-right: 1px solid var(--line);
+    padding: 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .w-nav-item {
+    height: 54px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: var(--ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    transition: all 0.12s;
+  }
+  .w-nav-item:hover { background: var(--hover); color: var(--ink); }
+  .w-nav-item.active { background: var(--brand-tint); color: var(--brand); font-weight: 700; }
+
+  /* Main Workspace Content */
+  .w-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+    min-width: 0;
+  }
+  .w-pane { display: none; flex-direction: column; gap: 16px; }
+  .w-pane.active { display: flex; }
+
+  /* KPI Grid */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .kpi-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+  .kpi-val {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+
+  /* Toolbar & Section Row */
+  .w-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .w-bar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .w-bar-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .w-count {
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: var(--subtle);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+
+  .btn {
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.12s;
+    border: 1px solid var(--line-strong);
+    background: var(--card);
+    color: var(--ink);
+  }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .btn.primary:hover { background: var(--brand-hover); }
+  .btn.danger { color: var(--err); border-color: rgba(209, 52, 38, 0.35); background: var(--err-tint); }
+  .btn.danger:hover { background: var(--err); color: #fff; }
+  .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+
+  .input {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-size: 13px;
+    transition: border-color 0.12s;
+  }
+  .input:focus { border-color: var(--brand); }
+
+  .chip-filter {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    transition: all 0.12s;
+  }
+  .chip-filter:hover { color: var(--ink); border-color: var(--line-strong); }
+  .chip-filter.active { background: var(--brand-tint); color: var(--brand); border-color: var(--brand-border); }
+
+  /* Fleet Device Cards */
+  .device-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .device-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 15px 16px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.12s;
+  }
+  .device-card:hover { border-color: var(--line-strong); }
+  .device-card.selected { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+  .device-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .device-name { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 700; }
+  .device-meta { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  /* Surface Card & Data Table */
+  .surface {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .surface-pad { padding: 16px; }
+
+  .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .data-table th {
+    text-align: left;
+    padding: 10px 14px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-3);
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .data-table td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+  .data-table tr:last-child td { border-bottom: none; }
+  .data-table tbody tr:hover { background: var(--hover); }
+  .num-col { text-align: right !important; }
+
+  /* Analytics Chart Bar */
+  .chart-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    gap: 24px;
+    align-items: center;
+  }
+  .bars-wrap {
+    height: 92px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .bar-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    justify-content: flex-end;
+  }
+  .bar-fill {
+    width: 100%;
+    border-radius: 3px 3px 0 0;
+    background: var(--subtle);
+    transition: height 0.25s ease, background 0.15s;
+  }
+  .bar-col:hover .bar-fill, .bar-col.peak .bar-fill { background: var(--brand); }
+  .bar-lbl { font-size: 10.5px; color: var(--ink-3); }
+
+  .split-bar-track {
+    height: 10px;
+    border-radius: 99px;
+    overflow: hidden;
+    display: flex;
+    gap: 2px;
+    background: var(--subtle);
+  }
+  .split-legend {
+    margin-top: 12px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Config Split Grid */
+  .cfg-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .field-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  /* Crisp Architectural Switch */
+  .switch {
+    width: 40px;
+    height: 22px;
+    border-radius: 4px;
+    background: var(--subtle);
+    border: 1px solid var(--line-strong);
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    transition: all 0.14s;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+    transition: transform 0.14s;
+  }
+  .switch.on { background: var(--brand); border-color: var(--brand); }
+  .switch.on::after { transform: translateX(18px); }
+
+  .qr-mgr-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .qr-mgr-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .qr-mgr-add {
+    border-style: dashed;
+    justify-content: center;
+    min-height: 204px;
+    color: var(--ink-3);
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .qr-mgr-add:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-tint); }
+
+  /* PITR Timeline */
+  .pitr-rail {
+    position: relative;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    margin: 8px 0 4px;
+  }
+  .pitr-line {
+    width: 100%;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--subtle);
+    position: relative;
+  }
+  .pitr-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    background: var(--brand);
+    border-radius: 2px;
+  }
+  .pitr-node {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--card);
+    border: 2px solid var(--ink-3);
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .pitr-node:hover, .pitr-node.active {
+    border-color: var(--brand);
+    background: var(--brand);
+    transform: translate(-50%, -50%) scale(1.2);
+  }
+
+  /* Minimal Sign-in Overlay inside Web Console */
+  .w-login-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    background: var(--canvas);
+    display: none;
+    align-items: center;
+    justify-content: center;
+  }
+  .w-login-overlay.open { display: flex; }
+  .w-login-card {
+    width: 340px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 32px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+  }
+  .w-login-btns { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+  .w-oauth-btn {
+    width: 100%;
+    height: 44px;
+    border-radius: 6px;
+    font-size: 13.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    transition: all 0.12s;
+  }
+  .w-oauth-btn.google { background: var(--ink); color: var(--bg); }
+  .w-oauth-btn.google:hover { opacity: 0.9; }
+  .w-oauth-btn.ms { background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); }
+  .w-oauth-btn.ms:hover { background: var(--hover); }
+
+  /* Generic Modal inside Web Shell */
+  .w-modal-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--scrim);
+    z-index: 35;
+    display: none;
+    align-items: center;
+    justify-content: center;
+  }
+  .w-modal-scrim.open { display: flex; }
+  .w-modal {
+    width: 440px;
+    max-width: 92%;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow-modal);
+    overflow: hidden;
+  }
+  .w-modal-head {
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+  .w-modal-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .w-modal-foot {
+    padding: 12px 18px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  /* ==========================================================================
+     3. MANAGER MOBILE APP (Dual-Mode LAN + Cloud Phone Frame)
+     ========================================================================== */
+  .mobile-stage {
+    display: flex;
+    gap: 32px;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .phone-frame {
+    width: 390px;
+    height: 780px;
+    background: var(--canvas);
+    border-radius: 36px;
+    border: 8px solid #1C1E24;
+    box-shadow: var(--shadow-frame);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .m-statusbar {
+    height: 36px;
+    background: var(--card);
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .m-appbar {
+    height: 48px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .m-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .m-pane { display: none; flex-direction: column; gap: 12px; }
+  .m-pane.active { display: flex; }
+
+  .m-conn-strip {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .m-kpi-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .m-tile-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .m-tile {
+    height: 88px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    transition: border-color 0.12s;
+  }
+  .m-tile:hover { border-color: var(--line-strong); }
+  .m-tile:active { background: var(--hover); }
+  .m-tile-top { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+  .m-tile-lbl { font-size: 14px; font-weight: 700; }
+
+  .m-bottom-nav {
+    height: 60px;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    flex-shrink: 0;
+    padding-bottom: 4px;
+  }
+  .m-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+  .m-nav-btn.active { color: var(--brand); font-weight: 700; }
+
+  .m-list-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .m-list-row {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .m-list-row:last-child { border-bottom: none; }
+
+  /* Responsive tweak for small screens viewing the demo */
+  @media (max-width: 960px) {
+    .stage { padding: 12px; }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .device-grid, .cfg-grid, .chart-card { grid-template-columns: 1fr; }
+    .kiosk-shell { aspect-ratio: auto; height: 680px; }
+    .k-right { width: 290px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ========================================================================
+     DEMO CHROME (Switcher & Interactive Triggers)
+     ======================================================================== -->
+<header class="demo-bar">
+  <div class="demo-brand">
+    <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true">
+      <rect x="6" y="6" width="40" height="88" rx="8" fill="currentColor"/>
+      <rect x="54" y="6" width="40" height="40" rx="8" fill="currentColor" opacity="0.72"/>
+      <rect x="54" y="54" width="40" height="40" rx="8" fill="#EC5E12"/>
+    </svg>
+    <span>SecGo UI Demo</span>
+  </div>
+
+  <nav class="demo-tabs" aria-label="View Switcher">
+    <button class="demo-tab active" data-view="kiosk" onclick="switchView('kiosk')">
+      <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      Kiosk 终端
+    </button>
+    <button class="demo-tab" data-view="web" onclick="switchView('web')">
+      <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>
+      Manager Web
+    </button>
+    <button class="demo-tab" data-view="mobile" onclick="switchView('mobile')">
+      <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+      Manager App
+    </button>
+  </nav>
+
+  <div class="demo-actions">
+    <button id="demo-scan-btn" class="demo-chip accent" onclick="simulateBarcodeScan()">
+      <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M11 8v8M15 8v8M17 8v8"/></svg>
+      模拟扫码
+    </button>
+    <button id="demo-standby-btn" class="demo-chip" onclick="toggleKioskStandby()">待机屏保</button>
+    <button id="demo-login-btn" class="demo-chip" style="display:none" onclick="toggleWebLogin()">登录页</button>
+    <button class="demo-chip" onclick="toggleTheme()" id="theme-btn" title="切换深浅色">
+      <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <span id="theme-label">浅色</span>
+    </button>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- ======================================================================
+       VIEW 1: KIOSK SELF-CHECKOUT TERMINAL (1920x1080 Architecture)
+       ====================================================================== -->
+  <section id="view-kiosk" class="view-panel active">
+    <div class="kiosk-shell">
+
+      <!-- Top Bar (Zero English subtitles, zero decorative corner tags) -->
+      <div class="k-topbar">
+        <div class="k-top-left">
+          <svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true">
+            <rect x="6" y="6" width="40" height="88" rx="8" fill="currentColor"/>
+            <rect x="54" y="6" width="40" height="40" rx="8" fill="currentColor" opacity="0.72"/>
+            <rect x="54" y="54" width="40" height="40" rx="8" fill="var(--brand)"/>
+          </svg>
+          <span class="k-store-name">百惠便利店</span>
+          <button class="k-unit-badge mono" onclick="handleSecretAdminTap()" title="连按 3 次进入设置">01</button>
+        </div>
+
+        <div class="k-top-right">
+          <div class="k-status-item">
+            <span class="dot-sq dot-ok"></span>
+            <span>扫码枪</span>
+          </div>
+          <div class="k-status-item mono k-clock" id="k-clock">19:24</div>
+          <button class="k-clear-btn" id="k-clear-btn" disabled onclick="clearCart()">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+            清空
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Split Workspace -->
+      <div class="k-body">
+        <!-- Left Ledger / Empty State -->
+        <div class="k-left">
+          <div class="k-ticker" id="k-ticker">
+            <div class="k-ticker-left">
+              <span class="dot-sq" id="k-ticker-dot" style="background:currentColor"></span>
+              <span id="k-ticker-text"></span>
+            </div>
+            <span class="mono" id="k-ticker-meta"></span>
+          </div>
+
+          <!-- Empty State: Just graphic + 4-char title + payment icons -->
+          <div class="k-empty" id="k-empty">
+            <div class="k-scan-visual">
+              <svg width="204" height="118" viewBox="0 0 204 118" fill="none">
+                <path d="M16 30V14H32M172 14H188V30M16 88V104H32M172 104H188V88" stroke="var(--rule)" stroke-width="2.4" stroke-linecap="square"/>
+                <g fill="var(--ink)">
+                  <rect x="44" y="28" width="6" height="62"/>
+                  <rect x="55" y="28" width="3" height="62"/>
+                  <rect x="63" y="28" width="9" height="62"/>
+                  <rect x="77" y="28" width="4" height="62"/>
+                  <rect x="86" y="28" width="10" height="62"/>
+                  <rect x="101" y="28" width="3" height="62"/>
+                  <rect x="109" y="28" width="7" height="62"/>
+                  <rect x="121" y="28" width="4" height="62"/>
+                  <rect x="130" y="28" width="9" height="62"/>
+                  <rect x="144" y="28" width="4" height="62"/>
+                  <rect x="153" y="28" width="6" height="62"/>
+                </g>
+              </svg>
+              <div class="k-scan-laser"></div>
+            </div>
+            <div class="k-empty-title">扫码开始</div>
+            <div class="k-pay-marks">
+              <span class="k-pay-mark"><span class="k-pay-sq" style="background:var(--wechat)">微</span>微信</span>
+              <span class="k-pay-mark"><span class="k-pay-sq" style="background:var(--alipay)">支</span>支付宝</span>
+            </div>
+          </div>
+
+          <!-- Active Cart Ledger -->
+          <div class="k-ledger" id="k-ledger" style="display:none">
+            <div class="k-ledger-head">
+              <span>商品</span>
+              <span style="text-align:right">单价</span>
+              <span style="text-align:center">数量</span>
+              <span style="text-align:right">小计</span>
+              <span></span>
+            </div>
+            <div class="k-ledger-rows" id="k-ledger-rows"></div>
+          </div>
+        </div>
+
+        <!-- Right Hardware Console (Zero button subtitles!) -->
+        <aside class="k-right">
+          <div class="k-keys">
+            <div class="k-key-grid">
+              <button class="k-hw-key" onclick="openNoBarcodeModal()">
+                <div class="k-hw-key-top">
+                  <div class="k-hw-icon brand">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                  </div>
+                  <span class="k-count-badge mono" id="k-nb-badge" style="display:none">×0</span>
+                </div>
+                <span class="k-hw-label">无条码</span>
+              </button>
+
+              <button class="k-hw-key" onclick="openKeypadModal()">
+                <div class="k-hw-key-top">
+                  <div class="k-hw-icon">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="4" y="4" width="4" height="4" rx="1"/><rect x="10" y="4" width="4" height="4" rx="1"/><rect x="16" y="4" width="4" height="4" rx="1"/><rect x="4" y="10" width="4" height="4" rx="1"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16" y="10" width="4" height="4" rx="1"/><rect x="10" y="16" width="4" height="4" rx="1"/></svg>
+                  </div>
+                </div>
+                <span class="k-hw-label">输条码</span>
+              </button>
+            </div>
+
+            <button class="k-bag-key" onclick="addShoppingBag()">
+              <div class="k-hw-icon">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+              </div>
+              <div class="k-bag-mid">
+                <span class="k-hw-label" style="font-size:15.5px">购物袋</span>
+                <span class="k-bag-price mono">¥0.50</span>
+              </div>
+              <span class="k-bag-pill mono" id="k-bag-pill">+1</span>
+            </button>
+          </div>
+
+          <div class="k-checkout">
+            <div class="k-total-row">
+              <div class="k-total-count tabular"><strong id="k-total-items">0</strong> 件</div>
+              <div class="split-price tabular muted" id="k-total-price">
+                <span class="sym">¥</span><span class="int">0</span><span class="dec">.00</span>
+              </div>
+            </div>
+            <button class="k-pay-cta" id="k-pay-btn" disabled onclick="openPaymentScreen()">
+              <span>去结算</span>
+              <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Kiosk Payment Screen Overlay -->
+      <div class="k-overlay-screen" id="k-payment">
+        <div class="k-topbar">
+          <button class="k-clear-btn" style="border-left:none;border-right:1px solid var(--rule)" onclick="closePaymentScreen()">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+            返回
+          </button>
+          <span style="font-size:16px;font-weight:800">扫码支付</span>
+          <div class="k-top-right">
+            <div class="k-status-item mono" style="border-left:none">01</div>
+          </div>
+        </div>
+        <div class="k-pay-body">
+          <div class="k-pay-left">
+            <div class="k-pay-amount-box">
+              <div class="split-price tabular" id="k-pay-amount">
+                <span class="sym">¥</span><span class="int">0</span><span class="dec">.00</span>
+              </div>
+              <div class="k-listen-bar">
+                <div class="k-listen-top">
+                  <span style="display:inline-flex;align-items:center;gap:7px">
+                    <span class="dot-sq dot-ok"></span>等待支付
+                  </span>
+                  <span class="mono" id="k-pay-countdown">05:00</span>
+                </div>
+                <div class="k-listen-track"><div class="k-listen-fill" id="k-pay-progress"></div></div>
+              </div>
+            </div>
+            <div class="k-pay-items" id="k-pay-items"></div>
+          </div>
+
+          <div class="k-pay-right">
+            <div class="k-qr-pair">
+              <div class="k-qr-card">
+                <div class="k-qr-head wx">微信支付</div>
+                <div class="k-qr-box" id="qr-wx"></div>
+              </div>
+              <div class="k-qr-card">
+                <div class="k-qr-head ali">支付宝</div>
+                <div class="k-qr-box" id="qr-ali"></div>
+              </div>
+            </div>
+            <button class="k-sim-pay-btn" onclick="triggerPaymentSuccess()">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+              模拟到账核销
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kiosk Payment Success Overlay -->
+      <div class="k-success" id="k-success">
+        <div class="k-success-check">
+          <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+        </div>
+        <div style="font-size:28px;font-weight:900">已支付</div>
+        <div class="split-price tabular" id="k-success-amount" style="color:var(--ok)"></div>
+        <div class="mono" style="font-size:13px;color:var(--ink-3)" id="k-success-sec">3s</div>
+      </div>
+
+      <!-- Kiosk Standby Screen -->
+      <div class="k-standby" id="k-standby" onclick="toggleKioskStandby(false)">
+        <div class="k-standby-hero">
+          <svg width="68" height="68" viewBox="0 0 100 100">
+            <rect x="6" y="6" width="40" height="88" rx="8" fill="#FAFAFA"/>
+            <rect x="54" y="6" width="40" height="40" rx="8" fill="#D4D4D8"/>
+            <rect x="54" y="54" width="40" height="40" rx="8" fill="#F56B1E"/>
+          </svg>
+          <span style="font-size:38px;font-weight:800;letter-spacing:0.02em">百惠便利店</span>
+          <div class="k-standby-sep"></div>
+          <span class="mono k-standby-clock" id="k-standby-clock">19:24</span>
+        </div>
+        <div class="k-standby-cta">
+          <span>开始结账</span>
+          <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </div>
+        <div class="k-pay-marks" style="color:#8B93A5">
+          <span class="k-pay-mark"><span class="k-pay-sq" style="background:var(--wechat)">微</span>微信</span>
+          <span class="k-pay-mark"><span class="k-pay-sq" style="background:var(--alipay)">支</span>支付宝</span>
+        </div>
+      </div>
+
+      <!-- No-Barcode Picker Modal -->
+      <div class="k-modal-scrim" id="k-nb-scrim" onclick="if(event.target===this) closeNoBarcodeModal()">
+        <div class="k-nb-modal">
+          <div class="k-nb-head">
+            <div style="display:flex;align-items:center;gap:14px">
+              <span style="font-size:17px;font-weight:800">无条码</span>
+              <div style="position:relative">
+                <svg class="icon icon-sm" style="position:absolute;left:9px;top:9px;color:var(--ink-3)" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input class="k-nb-search" id="k-nb-search" placeholder="搜索" oninput="renderNoBarcodeGrid()"/>
+              </div>
+            </div>
+            <button class="k-nb-done" id="k-nb-done-btn" onclick="closeNoBarcodeModal()">完成</button>
+          </div>
+          <div class="k-nb-body">
+            <div class="k-nb-cats" id="k-nb-cats"></div>
+            <div class="k-nb-grid" id="k-nb-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual Barcode Keypad Modal -->
+      <div class="k-modal-scrim" id="k-pad-scrim" onclick="if(event.target===this) closeKeypadModal()">
+        <div class="k-pad-modal">
+          <div class="k-pad-display mono">
+            <span id="k-pad-val" style="color:var(--ink-3)">690...</span>
+            <button class="w-icon-btn" onclick="closeKeypadModal()">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="k-pad-grid">
+            <button class="k-pad-key mono" onclick="padInput('1')">1</button>
+            <button class="k-pad-key mono" onclick="padInput('2')">2</button>
+            <button class="k-pad-key mono" onclick="padInput('3')">3</button>
+            <button class="k-pad-key mono" onclick="padInput('4')">4</button>
+            <button class="k-pad-key mono" onclick="padInput('5')">5</button>
+            <button class="k-pad-key mono" onclick="padInput('6')">6</button>
+            <button class="k-pad-key mono" onclick="padInput('7')">7</button>
+            <button class="k-pad-key mono" onclick="padInput('8')">8</button>
+            <button class="k-pad-key mono" onclick="padInput('9')">9</button>
+            <button class="k-pad-key" onclick="padBack()">⌫</button>
+            <button class="k-pad-key mono" onclick="padInput('0')">0</button>
+            <button class="k-pad-key primary" onclick="padSubmit()">确定</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 2: MANAGER WEB CONSOLE (Zero-fluff Architectural SaaS)
+       ====================================================================== -->
+  <section id="view-web" class="view-panel">
+    <div class="web-shell">
+
+      <!-- Top Header -->
+      <div class="w-header">
+        <div class="w-header-left">
+          <svg width="24" height="24" viewBox="0 0 100 100">
+            <rect x="6" y="6" width="40" height="88" rx="8" fill="currentColor"/>
+            <rect x="54" y="6" width="40" height="40" rx="8" fill="currentColor" opacity="0.72"/>
+            <rect x="54" y="54" width="40" height="40" rx="8" fill="var(--brand)"/>
+          </svg>
+          <span style="font-size:15.5px;font-weight:800;letter-spacing:-0.02em">SecGo</span>
+          <select class="w-store-select" id="w-store-select" onchange="toast('已切换门店：' + this.value)">
+            <option value="百惠总店">百惠总店</option>
+            <option value="百惠二号店">百惠二号店</option>
+          </select>
+        </div>
+
+        <div class="w-header-right">
+          <span class="pill pill-ok"><span class="dot dot-ok"></span>WS</span>
+          <button class="w-icon-btn" title="权限与会话" onclick="openWebModal('security')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+          <button class="w-icon-btn" title="刷新" onclick="toast('已同步')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+          <button class="w-icon-btn" title="登录页预览" onclick="toggleWebLogin(true)">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="w-body">
+        <!-- Left Navigation Rail -->
+        <aside class="w-rail">
+          <button class="w-nav-item active" data-tab="fleet" onclick="switchWebTab('fleet')">
+            <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            终端
+          </button>
+          <button class="w-nav-item" data-tab="products" onclick="switchWebTab('products')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+            商品
+          </button>
+          <button class="w-nav-item" data-tab="orders" onclick="switchWebTab('orders')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+            订单
+          </button>
+          <button class="w-nav-item" data-tab="config" onclick="switchWebTab('config')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>
+            配置
+          </button>
+          <button class="w-nav-item" data-tab="pitr" onclick="switchWebTab('pitr')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></svg>
+            时光机
+          </button>
+        </aside>
+
+        <!-- Main Scroll Workspace -->
+        <div class="w-content">
+
+          <!-- TAB 0: FLEET -->
+          <div class="w-pane active" id="w-tab-fleet">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-top"><span>在线终端</span><span class="dot dot-ok"></span></div>
+                <div class="kpi-val tabular">2 <span style="font-size:15px;color:var(--ink-3);font-weight:600">/ 2</span></div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>实时通道</span><span class="dot dot-brand"></span></div>
+                <div class="kpi-val tabular">2</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>商品</span></div>
+                <div class="kpi-val tabular" id="kpi-prod-count">348</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>今日实收</span></div>
+                <div class="kpi-val tabular" style="color:var(--ok)">¥2,846.50</div>
+              </div>
+            </div>
+
+            <div class="w-bar">
+              <div class="w-bar-title">终端 <span class="w-count mono">2</span></div>
+              <button class="btn sm" onclick="toast('开机自动入网，如需换发 Token 可手动配对')">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                配对
+              </button>
+            </div>
+
+            <div class="device-grid" id="w-device-grid">
+              <div class="device-card selected" data-dev="kiosk-01" onclick="selectDevice('kiosk-01', this)">
+                <div class="device-top">
+                  <div class="device-name"><span class="dot dot-ok"></span>收银机 01</div>
+                  <span class="pill pill-brand mono">WS</span>
+                </div>
+                <div class="device-meta mono">
+                  <span>192.168.1.20</span>
+                  <span>v2.4.1</span>
+                  <span>14.2 GB</span>
+                  <span>r18</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <span class="pill pill-ok">监听正常</span>
+                  <span class="pill pill-info">Owner</span>
+                  <span class="pill pill-muted mono">19:23</span>
+                </div>
+              </div>
+
+              <div class="device-card" data-dev="kiosk-02" onclick="selectDevice('kiosk-02', this)">
+                <div class="device-top">
+                  <div class="device-name"><span class="dot dot-ok"></span>收银机 02</div>
+                  <span class="pill pill-brand mono">WS</span>
+                </div>
+                <div class="device-meta mono">
+                  <span>192.168.1.21</span>
+                  <span>v2.4.1</span>
+                  <span>11.8 GB</span>
+                  <span>r18</span>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <span class="pill pill-warn">监听未授</span>
+                  <span class="pill pill-info">Owner</span>
+                  <span class="pill pill-muted mono">19:22</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Remote Control Action Bar -->
+            <div class="surface surface-pad" style="display:flex;flex-direction:column;gap:12px">
+              <div class="w-bar">
+                <div class="w-bar-title">远控 · <span class="mono" id="w-selected-dev-lbl" style="color:var(--brand)">收银机 01</span></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn sm" onclick="sendRemoteCmd('reboot')">重启</button>
+                  <button class="btn sm" onclick="sendRemoteCmd('update_pin')">改 PIN</button>
+                  <button class="btn sm" onclick="sendRemoteCmd('check_ota')">查更新</button>
+                  <button class="btn sm" onclick="sendRemoteCmd('backup_now')">备份</button>
+                  <button class="btn sm" onclick="sendRemoteCmd('ota_policy')">OTA 策略</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Command Ledger -->
+            <div class="surface">
+              <table class="data-table">
+                <thead>
+                  <tr><th>指令</th><th>目标</th><th>状态</th><th class="num-col">时间</th></tr>
+                </thead>
+                <tbody id="w-cmd-tbody">
+                  <tr><td class="mono">backup_now</td><td>收银机 01</td><td><span class="pill pill-ok">完成</span></td><td class="num-col mono" style="color:var(--ink-3)">03:00:12</td></tr>
+                  <tr><td class="mono">sync_config</td><td>收银机 01</td><td><span class="pill pill-ok">完成</span></td><td class="num-col mono" style="color:var(--ink-3)">昨天 18:45</td></tr>
+                  <tr><td class="mono">check_ota</td><td>收银机 02</td><td><span class="pill pill-ok">完成</span></td><td class="num-col mono" style="color:var(--ink-3)">昨天 04:12</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- TAB 1: PRODUCTS -->
+          <div class="w-pane" id="w-tab-products">
+            <div class="w-bar">
+              <div class="w-bar-left">
+                <input class="input" id="w-prod-search" style="width:220px" placeholder="搜索名称 / 条码" oninput="renderWebProducts()"/>
+                <button class="chip-filter active" data-cat="all" onclick="setProdFilter('all', this)">全部</button>
+                <button class="chip-filter" data-cat="nb" onclick="setProdFilter('nb', this)">无条码</button>
+                <button class="chip-filter" data-cat="low" onclick="setProdFilter('low', this)">低库存</button>
+                <button class="chip-filter" data-cat="饮品" onclick="setProdFilter('饮品', this)">饮品</button>
+                <button class="chip-filter" data-cat="零食" onclick="setProdFilter('零食', this)">零食</button>
+                <button class="chip-filter" data-cat="鲜食" onclick="setProdFilter('鲜食', this)">鲜食</button>
+              </div>
+              <div class="w-bar-left">
+                <button class="btn sm" onclick="toast('已导入 CSV')">导入</button>
+                <button class="btn sm" onclick="toast('已导出 CSV')">导出</button>
+                <button class="btn sm primary" onclick="openWebModal('product')">+ 新增</button>
+              </div>
+            </div>
+
+            <div class="surface">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>商品</th>
+                    <th>分类</th>
+                    <th class="num-col">进价</th>
+                    <th class="num-col">售价</th>
+                    <th class="num-col">库存</th>
+                    <th class="num-col" style="width:88px"></th>
+                  </tr>
+                </thead>
+                <tbody id="w-prod-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- TAB 2: ORDERS & ANALYTICS -->
+          <div class="w-pane" id="w-tab-orders">
+            <div class="w-bar">
+              <div class="w-bar-left">
+                <button class="chip-filter active" onclick="setOrderRange(this,'today')">今日</button>
+                <button class="chip-filter" onclick="setOrderRange(this,'week')">7 天</button>
+                <button class="chip-filter" onclick="setOrderRange(this,'month')">本月</button>
+                <button class="chip-filter" onclick="setOrderRange(this,'all')">全部</button>
+              </div>
+              <div class="w-bar-left">
+                <select class="input" style="height:30px;font-size:12px" onchange="toast('已筛选终端')">
+                  <option>全部终端</option>
+                  <option>收银机 01</option>
+                  <option>收银机 02</option>
+                </select>
+                <button class="btn sm" onclick="toast('已导出订单 CSV')">导出</button>
+              </div>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-top"><span>实收</span></div>
+                <div class="kpi-val tabular" id="ord-rev" style="color:var(--ok)">¥2,846.50</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>有效单</span></div>
+                <div class="kpi-val tabular" id="ord-cnt">142</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>毛利</span></div>
+                <div class="kpi-val tabular" id="ord-profit" style="color:var(--brand)">¥912.40</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>客单价</span></div>
+                <div class="kpi-val tabular" id="ord-avg">¥20.05</div>
+              </div>
+            </div>
+
+            <!-- Visual Chart Row (Layout speaks — zero prose) -->
+            <div class="chart-card">
+              <div>
+                <div class="bars-wrap" id="ord-bars"></div>
+              </div>
+              <div>
+                <div class="split-bar-track">
+                  <div style="width:62%;background:var(--wechat)"></div>
+                  <div style="width:35%;background:var(--alipay)"></div>
+                  <div style="width:3%;background:var(--warn)"></div>
+                </div>
+                <div class="split-legend tabular">
+                  <span style="color:var(--wechat)">微信 62%</span>
+                  <span style="color:var(--alipay)">支付宝 35%</span>
+                  <span style="color:var(--warn)">人工 3%</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="surface">
+              <table class="data-table">
+                <thead>
+                  <tr><th>单号</th><th>终端</th><th>渠道</th><th class="num-col">件数</th><th class="num-col">金额</th><th class="num-col">时间</th></tr>
+                </thead>
+                <tbody id="w-ord-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- TAB 3: CONFIG & QR -->
+          <div class="w-pane" id="w-tab-config">
+            <div class="w-bar">
+              <div class="w-bar-title">收银机 01 <span class="w-count mono">r18</span></div>
+              <button class="btn sm primary" id="w-cfg-save" onclick="saveConfig()">保存</button>
+            </div>
+
+            <div class="cfg-grid">
+              <div class="surface surface-pad" style="display:flex;flex-direction:column;gap:14px">
+                <div class="field-grid">
+                  <div class="field">
+                    <label>门店名称</label>
+                    <input class="input" value="百惠便利店" oninput="markCfgDirty()"/>
+                  </div>
+                  <div class="field">
+                    <label>终端编号</label>
+                    <input class="input mono" value="01" oninput="markCfgDirty()"/>
+                  </div>
+                  <div class="field">
+                    <label>主题</label>
+                    <select class="input" onchange="markCfgDirty()">
+                      <option>浅色</option>
+                      <option>深色</option>
+                      <option>跟随系统</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>扫码</label>
+                    <select class="input" onchange="markCfgDirty()">
+                      <option>USB 扫码枪</option>
+                      <option>摄像头</option>
+                      <option>仅触屏</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>购物袋 (¥)</label>
+                    <input class="input mono" value="0.50" oninput="markCfgDirty()"/>
+                  </div>
+                  <div class="field">
+                    <label>待机 (分钟)</label>
+                    <input class="input mono" value="5" oninput="markCfgDirty()"/>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="toggle-row"><span>购物袋</span><button class="switch on" onclick="toggleSwitch(this)"></button></div>
+                  <div class="toggle-row"><span>语音播报</span><button class="switch on" onclick="toggleSwitch(this)"></button></div>
+                  <div class="toggle-row"><span>待机暗屏</span><button class="switch on" onclick="toggleSwitch(this)"></button></div>
+                  <div class="toggle-row"><span>LAN :8081</span><button class="switch on" onclick="toggleSwitch(this)"></button></div>
+                </div>
+              </div>
+
+              <!-- Payment QRs -->
+              <div class="qr-mgr-grid">
+                <div class="qr-mgr-card">
+                  <span style="font-size:13px;font-weight:700;color:var(--wechat)">微信支付</span>
+                  <div style="background:#fff;padding:10px;border:1px solid var(--line);border-radius:4px" id="mgr-qr-wx"></div>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn sm" onclick="toast('已替换微信收款码')">替换</button>
+                    <button class="btn sm danger" onclick="toast('已删除')">删</button>
+                  </div>
+                </div>
+                <div class="qr-mgr-card">
+                  <span style="font-size:13px;font-weight:700;color:var(--alipay)">支付宝</span>
+                  <div style="background:#fff;padding:10px;border:1px solid var(--line);border-radius:4px" id="mgr-qr-ali"></div>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn sm" onclick="toast('已替换支付宝收款码')">替换</button>
+                    <button class="btn sm danger" onclick="toast('已删除')">删</button>
+                  </div>
+                </div>
+                <button class="qr-mgr-card qr-mgr-add" onclick="toast('添加自定义收款码')">
+                  <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                  <span style="font-size:12.5px;font-weight:700">自定义</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: BACKUPS & 30-DAY PITR -->
+          <div class="w-pane" id="w-tab-pitr">
+            <div class="surface surface-pad" style="display:flex;flex-direction:column;gap:14px">
+              <div class="w-bar">
+                <div class="w-bar-title">30 天时光机</div>
+                <div class="w-bar-left">
+                  <button class="btn sm" onclick="addPitrBookmark()">+ 书签</button>
+                  <button class="btn sm primary" onclick="toast('已回滚至所选时间点')">回滚</button>
+                </div>
+              </div>
+              <div class="pitr-rail">
+                <div class="pitr-line">
+                  <div class="pitr-fill" id="pitr-fill" style="width:78%"></div>
+                  <button class="pitr-node" style="left:15%" onclick="selectPitr(15,'30 天前',this)"></button>
+                  <button class="pitr-node" style="left:46%" onclick="selectPitr(46,'上周五 22:00',this)"></button>
+                  <button class="pitr-node active" style="left:78%" onclick="selectPitr(78,'今天 10:20 · 调价前',this)"></button>
+                  <button class="pitr-node" style="left:98%" onclick="selectPitr(98,'当前',this)"></button>
+                </div>
+              </div>
+              <div class="w-bar" style="font-size:12px;color:var(--ink-3)">
+                <span class="mono">30d</span>
+                <span style="color:var(--brand);font-weight:700" id="pitr-selected">今天 10:20 · 调价前</span>
+                <span class="mono">NOW</span>
+              </div>
+            </div>
+
+            <div class="w-bar">
+              <div class="w-bar-title">快照 <span class="w-count mono">3</span></div>
+              <button class="btn sm" onclick="toast('已触发终端备份')">立即备份</button>
+            </div>
+
+            <div class="surface">
+              <table class="data-table">
+                <thead>
+                  <tr><th>文件</th><th>终端</th><th class="num-col">大小</th><th class="num-col">时间</th><th class="num-col" style="width:110px"></th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">nightly_20261227.db</td><td>收银机 01</td><td class="num-col mono">1.8 MB</td><td class="num-col mono" style="color:var(--ink-3)">03:00</td>
+                    <td class="num-col"><button class="btn sm" onclick="toast('恢复指令已下发')">恢复</button></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">nightly_20261226.db</td><td>收银机 01</td><td class="num-col mono">1.7 MB</td><td class="num-col mono" style="color:var(--ink-3)">昨天 03:00</td>
+                    <td class="num-col"><button class="btn sm" onclick="toast('恢复指令已下发')">恢复</button></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">manual_20261224.db</td><td>收银机 02</td><td class="num-col mono">1.6 MB</td><td class="num-col mono" style="color:var(--ink-3)">12-24</td>
+                    <td class="num-col"><button class="btn sm" onclick="toast('恢复指令已下发')">恢复</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Ultra-Minimal OIDC Login Overlay (Zero paragraphs, zero badges) -->
+      <div class="w-login-overlay" id="w-login-overlay">
+        <div class="w-login-card">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:12px">
+            <svg width="44" height="44" viewBox="0 0 100 100">
+              <rect x="6" y="6" width="40" height="88" rx="8" fill="currentColor"/>
+              <rect x="54" y="6" width="40" height="40" rx="8" fill="currentColor" opacity="0.72"/>
+              <rect x="54" y="54" width="40" height="40" rx="8" fill="var(--brand)"/>
+            </svg>
+            <span style="font-size:20px;font-weight:800;letter-spacing:-0.02em">SecGo</span>
+          </div>
+          <div class="w-login-btns">
+            <button class="w-oauth-btn google" onclick="toggleWebLogin(false); toast('Google 登录成功')">Google</button>
+            <button class="w-oauth-btn ms" onclick="toggleWebLogin(false); toast('Microsoft 登录成功')">Microsoft</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Web Modal (Add Product / Security) -->
+      <div class="w-modal-scrim" id="w-modal-scrim" onclick="if(event.target===this) closeWebModal()">
+        <div class="w-modal" id="w-modal-content"></div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 3: MANAGER MOBILE APP (Dual-Mode LAN + Cloud)
+       ====================================================================== -->
+  <section id="view-mobile" class="view-panel">
+    <div class="mobile-stage">
+      <div class="phone-frame">
+        <div class="m-statusbar mono">
+          <span>19:24</span>
+          <span style="display:flex;gap:6px;align-items:center">5G · 92%</span>
+        </div>
+
+        <div class="m-appbar">
+          <div style="display:flex;align-items:center;gap:9px">
+            <svg width="22" height="22" viewBox="0 0 100 100">
+              <rect x="6" y="6" width="40" height="88" rx="8" fill="currentColor"/>
+              <rect x="54" y="6" width="40" height="40" rx="8" fill="currentColor" opacity="0.72"/>
+              <rect x="54" y="54" width="40" height="40" rx="8" fill="var(--brand)"/>
+            </svg>
+            <span style="font-size:15.5px;font-weight:800">百惠便利店</span>
+          </div>
+          <button class="w-icon-btn" onclick="toast('双向同步完成')">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+        </div>
+
+        <div class="m-body">
+          <!-- Mobile Tab 0: Workbench (Zero subtitles on tiles!) -->
+          <div class="m-pane active" id="m-tab-home">
+            <div class="m-conn-strip">
+              <div style="display:flex;gap:6px">
+                <span class="pill pill-ok"><span class="dot dot-ok"></span>LAN 01</span>
+                <span class="pill pill-brand"><span class="dot dot-brand"></span>云端</span>
+              </div>
+              <button class="btn sm primary" onclick="toast('已同步')">同步</button>
+            </div>
+
+            <div class="m-kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-top"><span>今日实收</span></div>
+                <div class="kpi-val tabular" style="font-size:21px;color:var(--ok)">¥2,846.50</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>有效单</span></div>
+                <div class="kpi-val tabular" style="font-size:21px">142</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>商品</span></div>
+                <div class="kpi-val tabular" style="font-size:21px">348</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top"><span>低库存</span></div>
+                <div class="kpi-val tabular" style="font-size:21px;color:var(--warn)">3</div>
+              </div>
+            </div>
+
+            <!-- Icon + Short Title Only -->
+            <div class="m-tile-grid">
+              <button class="m-tile" onclick="toast('打开扫码录入')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--brand)" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+                </div>
+                <span class="m-tile-lbl">扫码建档</span>
+              </button>
+
+              <button class="m-tile" onclick="toast('收款码管理')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--wechat)" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+                </div>
+                <span class="m-tile-lbl">收款码</span>
+              </button>
+
+              <button class="m-tile" onclick="toast('门店配置')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--info)" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>
+                </div>
+                <span class="m-tile-lbl">门店配置</span>
+              </button>
+
+              <button class="m-tile" onclick="toast('备份与恢复')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--warn)" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                </div>
+                <span class="m-tile-lbl">备份恢复</span>
+              </button>
+
+              <button class="m-tile" onclick="toast('OTA 检查')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--ink-2)" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+                </div>
+                <span class="m-tile-lbl">OTA 更新</span>
+              </button>
+
+              <button class="m-tile" onclick="toast('局域网配对')">
+                <div class="m-tile-top">
+                  <svg class="icon" style="color:var(--alipay)" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg>
+                </div>
+                <span class="m-tile-lbl">终端配对</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Mobile Tab 1: Products -->
+          <div class="m-pane" id="m-tab-products">
+            <div style="display:flex;gap:8px">
+              <input class="input" id="m-prod-search" style="flex:1" placeholder="搜索" oninput="renderMobileLists()"/>
+              <button class="btn primary" onclick="toast('新增商品')">+</button>
+            </div>
+            <div class="m-list-card" id="m-prod-list"></div>
+          </div>
+
+          <!-- Mobile Tab 2: Orders -->
+          <div class="m-pane" id="m-tab-orders">
+            <div style="display:flex;gap:6px">
+              <button class="chip-filter active" onclick="setMobileOrdChip(this)">今日</button>
+              <button class="chip-filter" onclick="setMobileOrdChip(this)">7 天</button>
+              <button class="chip-filter" onclick="setMobileOrdChip(this)">本月</button>
+            </div>
+            <div class="m-list-card" id="m-ord-list"></div>
+          </div>
+
+          <!-- Mobile Tab 3: Fleet -->
+          <div class="m-pane" id="m-tab-fleet">
+            <div class="m-list-card">
+              <div class="m-list-row">
+                <div>
+                  <div style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:7px">
+                    <span class="dot dot-ok"></span>收银机 01
+                  </div>
+                  <div class="mono" style="font-size:11.5px;color:var(--ink-3);margin-top:3px">192.168.1.20 · v2.4.1</div>
+                </div>
+                <span class="pill pill-brand mono">WS</span>
+              </div>
+              <div class="m-list-row">
+                <div>
+                  <div style="font-size:14px;font-weight:700;display:flex;align-items:center;gap:7px">
+                    <span class="dot dot-ok"></span>收银机 02
+                  </div>
+                  <div class="mono" style="font-size:11.5px;color:var(--ink-3);margin-top:3px">192.168.1.21 · v2.4.1</div>
+                </div>
+                <span class="pill pill-warn">监听未授</span>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <button class="btn" style="justify-content:center" onclick="toast('重启指令已发送')">重启</button>
+              <button class="btn" style="justify-content:center" onclick="toast('修改 PIN')">改 PIN</button>
+            </div>
+          </div>
+        </div>
+
+        <nav class="m-bottom-nav">
+          <button class="m-nav-btn active" onclick="switchMobileTab('home', this)">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            工作台
+          </button>
+          <button class="m-nav-btn" onclick="switchMobileTab('products', this)">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>
+            商品
+          </button>
+          <button class="m-nav-btn" onclick="switchMobileTab('orders', this)">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/></svg>
+            订单
+          </button>
+          <button class="m-nav-btn" onclick="switchMobileTab('fleet', this)">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            终端
+          </button>
+        </nav>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div class="toast-wrap"><div class="toast" id="toast"></div></div>
+
+<script>
+  /* ==========================================================================
+     Sample Catalog & State
+     ========================================================================== */
+  const PRODUCTS = [
+    { barcode: '6921168593651', name: '农夫山泉 饮用天然水', spec: '550ml', cat: '饮品', cost: 1.10, price: 2.00, stock: 48 },
+    { barcode: '6901939621257', name: '三得利 无糖乌龙茶', spec: '500ml', cat: '饮品', cost: 3.20, price: 5.50, stock: 26 },
+    { barcode: '6928804011142', name: '乐事 原味薯片', spec: '70g', cat: '零食', cost: 4.50, price: 7.50, stock: 14 },
+    { barcode: '6902083881405', name: '蒙牛 纯牛奶', spec: '250ml', cat: '饮品', cost: 2.10, price: 3.50, stock: 4 },
+    { barcode: '6925303771850', name: '元气森林 白桃气泡水', spec: '480ml', cat: '饮品', cost: 3.40, price: 6.00, stock: 3 },
+    { barcode: '6917878031217', name: '奥利奥 原味夹心饼干', spec: '97g', cat: '零食', cost: 4.80, price: 8.50, stock: 19 },
+    { barcode: 'NB-SAUSAGE', name: '火山石烤肠', spec: '1根', cat: '鲜食', cost: 1.80, price: 4.00, stock: 22 },
+    { barcode: 'NB-EGG', name: '五香茶叶蛋', spec: '1个', cat: '鲜食', cost: 0.90, price: 2.00, stock: 30 },
+    { barcode: 'NB-COFFEE', name: '现磨冰美式', spec: '中杯', cat: '饮品', cost: 3.00, price: 9.90, stock: null },
+    { barcode: 'NB-MELON', name: '鲜切麒麟西瓜', spec: '盒装', cat: '鲜食', cost: 7.50, price: 12.80, stock: 5 },
+    { barcode: 'NB-CORN', name: '甜糯玉米', spec: '1根', cat: '鲜食', cost: 2.20, price: 5.00, stock: 11 },
+    { barcode: 'NB-BUN', name: '鲜肉大包', spec: '1个', cat: '鲜食', cost: 1.40, price: 3.50, stock: 16 },
+  ];
+
+  const ORDERS = [
+    { id: '1766834120', dev: '收银机 01', ch: 'wx', items: 3, amount: 18.50, time: '19:21' },
+    { id: '1766833890', dev: '收银机 02', ch: 'ali', items: 2, amount: 11.50, time: '19:14' },
+    { id: '1766832410', dev: '收银机 01', ch: 'wx', items: 5, amount: 34.20, time: '18:52' },
+    { id: '1766831002', dev: '收银机 01', ch: 'wx', items: 1, amount: 9.90, time: '18:30' },
+    { id: '1766829400', dev: '收银机 02', ch: 'manual', items: 4, amount: 26.00, time: '18:05' },
+  ];
+
+  let cart = [];
+  let latestBarcode = null;
+  let scanCursor = 0;
+  let tickerTimer = null;
+  let payTimer = null;
+  let paySeconds = 300;
+  let selectedNbCat = '全部';
+  let keypadBuffer = '';
+  let prodFilter = 'all';
+  let secretTaps = 0;
+  let secretTapAt = 0;
+
+  /* ==========================================================================
+     View & Theme Controls
+     ========================================================================== */
+  function switchView(view) {
+    document.querySelectorAll('.demo-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    document.querySelectorAll('.view-panel').forEach(p => p.classList.toggle('active', p.id === 'view-' + view));
+    document.getElementById('demo-scan-btn').style.display = view === 'kiosk' ? 'inline-flex' : 'none';
+    document.getElementById('demo-standby-btn').style.display = view === 'kiosk' ? 'inline-flex' : 'none';
+    document.getElementById('demo-login-btn').style.display = view === 'web' ? 'inline-flex' : 'none';
+  }
+
+  function toggleTheme() {
+    const html = document.documentElement;
+    const isDark = html.getAttribute('data-theme') === 'dark';
+    html.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    document.getElementById('theme-label').textContent = isDark ? '浅色' : '深色';
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  /* ==========================================================================
+     Kiosk Logic
+     ========================================================================== */
+  function formatSplit(amount) {
+    const [i, d] = amount.toFixed(2).split('.');
+    return `<span class="sym">¥</span><span class="int">${i}</span><span class="dec">.${d}</span>`;
+  }
+
+  function addToCart(product, showTicker = true) {
+    const idx = cart.findIndex(i => i.product.barcode === product.barcode);
+    if (idx >= 0) {
+      const [item] = cart.splice(idx, 1);
+      item.qty++;
+      cart.unshift(item);
+    } else {
+      cart.unshift({ product, qty: 1 });
+    }
+    latestBarcode = product.barcode;
+    renderCart();
+    if (showTicker) {
+      const qty = cart[0].qty;
+      showKioskTicker(false, product.name, `¥${product.price.toFixed(2)}  ×${qty}`);
+    }
+  }
+
+  function decFromCart(barcode) {
+    const idx = cart.findIndex(i => i.product.barcode === barcode);
+    if (idx < 0) return;
+    if (cart[idx].qty > 1) cart[idx].qty--;
+    else cart.splice(idx, 1);
+    renderCart();
+  }
+
+  function removeLine(barcode) {
+    cart = cart.filter(i => i.product.barcode !== barcode);
+    renderCart();
+  }
+
+  function clearCart() {
+    cart = [];
+    latestBarcode = null;
+    renderCart();
+  }
+
+  function simulateBarcodeScan() {
+    toggleKioskStandby(false);
+    closePaymentScreen();
+    const scannable = PRODUCTS.filter(p => !p.barcode.startsWith('NB-'));
+    const prod = scannable[scanCursor % scannable.length];
+    scanCursor++;
+    addToCart(prod, true);
+  }
+
+  function addShoppingBag() {
+    addToCart({ barcode: 'NB-BAG', name: '购物袋', spec: '', cat: '包装', price: 0.50 }, true);
+  }
+
+  function showKioskTicker(isErr, text, meta = '') {
+    const el = document.getElementById('k-ticker');
+    el.className = 'k-ticker show' + (isErr ? ' err' : '');
+    document.getElementById('k-ticker-text').textContent = text;
+    document.getElementById('k-ticker-meta').textContent = meta;
+    clearTimeout(tickerTimer);
+    tickerTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  function renderCart() {
+    const empty = cart.length === 0;
+    const totalItems = cart.reduce((s, i) => s + i.qty, 0);
+    const totalAmount = cart.reduce((s, i) => s + i.product.price * i.qty, 0);
+    const bagQty = (cart.find(i => i.product.barcode === 'NB-BAG') || { qty: 0 }).qty;
+    const nbQty = cart.filter(i => i.product.barcode.startsWith('NB-') && i.product.barcode !== 'NB-BAG').reduce((s, i) => s + i.qty, 0);
+
+    document.getElementById('k-empty').style.display = empty ? 'flex' : 'none';
+    document.getElementById('k-ledger').style.display = empty ? 'none' : 'flex';
+    document.getElementById('k-clear-btn').disabled = empty;
+    document.getElementById('k-pay-btn').disabled = empty;
+
+    document.getElementById('k-total-items').textContent = totalItems;
+    const priceEl = document.getElementById('k-total-price');
+    priceEl.innerHTML = formatSplit(totalAmount);
+    priceEl.classList.toggle('muted', empty);
+
+    const bagPill = document.getElementById('k-bag-pill');
+    bagPill.textContent = bagQty > 0 ? `×${bagQty}` : '+1';
+    bagPill.classList.toggle('active', bagQty > 0);
+
+    const nbBadge = document.getElementById('k-nb-badge');
+    nbBadge.style.display = nbQty > 0 ? 'inline-block' : 'none';
+    nbBadge.textContent = `×${nbQty}`;
+
+    const rows = document.getElementById('k-ledger-rows');
+    rows.innerHTML = cart.map(item => {
+      const p = item.product;
+      const isLatest = p.barcode === latestBarcode;
+      return `
+        <div class="k-row ${isLatest ? 'latest' : ''}">
+          <div style="min-width:0">
+            <div class="k-item-name">${p.name}</div>
+            ${p.spec ? `<div class="k-item-spec">${p.spec}</div>` : ''}
+          </div>
+          <div class="k-unit-price tabular">¥${p.price.toFixed(2)}</div>
+          <div class="k-stepper">
+            <button class="k-step-btn" onclick="decFromCart('${p.barcode}')">−</button>
+            <span class="k-step-qty tabular">${item.qty}</span>
+            <button class="k-step-btn" onclick="addToCart(PRODUCTS.find(x=>x.barcode==='${p.barcode}')||{barcode:'NB-BAG',name:'购物袋',spec:'',price:0.5},false)">+</button>
+          </div>
+          <div class="k-sub-price tabular">¥${(p.price * item.qty).toFixed(2)}</div>
+          <button class="k-rm-btn" onclick="removeLine('${p.barcode}')" aria-label="移除">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  /* No-Barcode Picker */
+  function openNoBarcodeModal() {
+    renderNoBarcodeCats();
+    renderNoBarcodeGrid();
+    document.getElementById('k-nb-scrim').classList.add('open');
+  }
+  function closeNoBarcodeModal() {
+    document.getElementById('k-nb-scrim').classList.remove('open');
+  }
+  function renderNoBarcodeCats() {
+    const nb = PRODUCTS.filter(p => p.barcode.startsWith('NB-'));
+    const cats = ['全部', ...new Set(nb.map(p => p.cat))];
+    document.getElementById('k-nb-cats').innerHTML = cats.map(c =>
+      `<button class="k-nb-cat ${c === selectedNbCat ? 'active' : ''}" onclick="selectedNbCat='${c}';renderNoBarcodeCats();renderNoBarcodeGrid()">${c}</button>`
+    ).join('');
+  }
+  function renderNoBarcodeGrid() {
+    const q = document.getElementById('k-nb-search').value.trim().toLowerCase();
+    const list = PRODUCTS.filter(p => p.barcode.startsWith('NB-') && (selectedNbCat === '全部' || p.cat === selectedNbCat) && (!q || p.name.toLowerCase().includes(q)));
+    const nbTotal = cart.filter(i => i.product.barcode.startsWith('NB-') && i.product.barcode !== 'NB-BAG').reduce((s, i) => s + i.qty, 0);
+    document.getElementById('k-nb-done-btn').textContent = nbTotal > 0 ? `完成 (${nbTotal})` : '完成';
+
+    document.getElementById('k-nb-grid').innerHTML = list.map(p => {
+      const qty = (cart.find(i => i.product.barcode === p.barcode) || { qty: 0 }).qty;
+      return `
+        <div class="k-nb-card ${qty > 0 ? 'selected' : ''}">
+          <div class="k-nb-card-name">${p.name}</div>
+          <div class="k-nb-card-foot">
+            <span class="k-nb-card-price tabular">¥${p.price.toFixed(2)}</span>
+            ${qty > 0 ? `
+              <div style="display:flex;align-items:center;gap:4px">
+                <button class="k-step-btn" style="width:32px;height:32px;font-size:16px" onclick="decFromCart('${p.barcode}');renderNoBarcodeGrid()">−</button>
+                <span class="mono" style="width:24px;text-align:center;font-weight:800">${qty}</span>
+                <button class="k-step-btn" style="width:32px;height:32px;font-size:16px;background:var(--brand);color:#fff;border-color:var(--brand)" onclick="addToCart(PRODUCTS.find(x=>x.barcode==='${p.barcode}'),false);renderNoBarcodeGrid()">+</button>
+              </div>
+            ` : `
+              <button class="k-step-btn" style="width:32px;height:32px;font-size:17px" onclick="addToCart(PRODUCTS.find(x=>x.barcode==='${p.barcode}'),false);renderNoBarcodeGrid()">+</button>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  /* Manual Barcode Keypad */
+  function openKeypadModal() {
+    keypadBuffer = '';
+    updateKeypadDisplay();
+    document.getElementById('k-pad-scrim').classList.add('open');
+  }
+  function closeKeypadModal() {
+    document.getElementById('k-pad-scrim').classList.remove('open');
+  }
+  function padInput(d) {
+    if (keypadBuffer.length >= 13) return;
+    keypadBuffer += d;
+    updateKeypadDisplay();
+  }
+  function padBack() {
+    keypadBuffer = keypadBuffer.slice(0, -1);
+    updateKeypadDisplay();
+  }
+  function updateKeypadDisplay() {
+    const el = document.getElementById('k-pad-val');
+    el.textContent = keypadBuffer || '690...';
+    el.style.color = keypadBuffer ? 'var(--ink)' : 'var(--ink-3)';
+  }
+  function padSubmit() {
+    const hit = PRODUCTS.find(p => p.barcode.endsWith(keypadBuffer) && keypadBuffer.length >= 2) || PRODUCTS[0];
+    closeKeypadModal();
+    addToCart(hit, true);
+  }
+
+  /* Payment Screen */
+  function openPaymentScreen() {
+    if (cart.length === 0) return;
+    const total = cart.reduce((s, i) => s + i.product.price * i.qty, 0);
+    document.getElementById('k-pay-amount').innerHTML = formatSplit(total);
+    document.getElementById('k-pay-items').innerHTML = cart.map(i => `
+      <div class="k-pay-item">
+        <span style="font-weight:700">${i.product.name} <span class="mono" style="color:var(--ink-3);font-weight:500">×${i.qty}</span></span>
+        <span class="tabular" style="font-weight:700">¥${(i.product.price * i.qty).toFixed(2)}</span>
+      </div>
+    `).join('');
+    document.getElementById('k-payment').classList.add('open');
+
+    paySeconds = 300;
+    updatePayTimer();
+    clearInterval(payTimer);
+    payTimer = setInterval(() => {
+      paySeconds = Math.max(0, paySeconds - 1);
+      updatePayTimer();
+    }, 1000);
+  }
+  function updatePayTimer() {
+    const m = String(Math.floor(paySeconds / 60)).padStart(2, '0');
+    const s = String(paySeconds % 60).padStart(2, '0');
+    document.getElementById('k-pay-countdown').textContent = `${m}:${s}`;
+    document.getElementById('k-pay-progress').style.width = `${(paySeconds / 300) * 100}%`;
+  }
+  function closePaymentScreen() {
+    clearInterval(payTimer);
+    document.getElementById('k-payment').classList.remove('open');
+  }
+  function triggerPaymentSuccess() {
+    clearInterval(payTimer);
+    const total = cart.reduce((s, i) => s + i.product.price * i.qty, 0);
+    document.getElementById('k-success-amount').innerHTML = formatSplit(total);
+    document.getElementById('k-success').classList.add('open');
+    let sec = 3;
+    document.getElementById('k-success-sec').textContent = `${sec}s`;
+    const t = setInterval(() => {
+      sec--;
+      if (sec <= 0) {
+        clearInterval(t);
+        document.getElementById('k-success').classList.remove('open');
+        closePaymentScreen();
+        clearCart();
+      } else {
+        document.getElementById('k-success-sec').textContent = `${sec}s`;
+      }
+    }, 1000);
+  }
+
+  function toggleKioskStandby(force) {
+    const el = document.getElementById('k-standby');
+    const next = typeof force === 'boolean' ? force : !el.classList.contains('open');
+    el.classList.toggle('open', next);
+  }
+
+  function handleSecretAdminTap() {
+    const now = Date.now();
+    if (now - secretTapAt > 1800) secretTaps = 0;
+    secretTapAt = now;
+    secretTaps++;
+    if (secretTaps >= 3) {
+      secretTaps = 0;
+      toast('触发管理员 PIN 验证');
+    }
+  }
+
+  /* ==========================================================================
+     Manager Web Console Logic
+     ========================================================================== */
+  function switchWebTab(tab) {
+    document.querySelectorAll('.w-nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.w-pane').forEach(p => p.classList.toggle('active', p.id === 'w-tab-' + tab));
+  }
+
+  function selectDevice(id, el) {
+    document.querySelectorAll('.device-card').forEach(c => c.classList.remove('selected'));
+    el.classList.add('selected');
+    document.getElementById('w-selected-dev-lbl').textContent = id === 'kiosk-01' ? '收银机 01' : '收银机 02';
+  }
+
+  function sendRemoteCmd(cmd) {
+    const dev = document.getElementById('w-selected-dev-lbl').textContent;
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+    const tbody = document.getElementById('w-cmd-tbody');
+    tbody.insertAdjacentHTML('afterbegin', `
+      <tr><td class="mono">${cmd}</td><td>${dev}</td><td><span class="pill pill-brand">已下发</span></td><td class="num-col mono" style="color:var(--ink-3)">${ts}</td></tr>
+    `);
+    toast(`${cmd} → ${dev}`);
+  }
+
+  function setProdFilter(cat, el) {
+    prodFilter = cat;
+    el.parentElement.querySelectorAll('.chip-filter').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    renderWebProducts();
+  }
+
+  function renderWebProducts() {
+    const q = (document.getElementById('w-prod-search').value || '').trim().toLowerCase();
+    const list = PRODUCTS.filter(p => {
+      if (prodFilter === 'nb' && !p.barcode.startsWith('NB-')) return false;
+      if (prodFilter === 'low' && !(p.stock !== null && p.stock <= 5)) return false;
+      if (prodFilter !== 'all' && prodFilter !== 'nb' && prodFilter !== 'low' && p.cat !== prodFilter) return false;
+      if (q && !p.name.toLowerCase().includes(q) && !p.barcode.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    document.getElementById('w-prod-tbody').innerHTML = list.map(p => {
+      const low = p.stock !== null && p.stock <= 5;
+      const stockCell = p.stock === null
+        ? `<span style="color:var(--ink-3)">—</span>`
+        : `<span class="pill ${low ? 'pill-warn' : 'pill-muted'} mono">${p.stock}</span>`;
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:700">${p.name}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--ink-3)">${p.barcode}${p.spec ? ' · ' + p.spec : ''}</div>
+          </td>
+          <td><span class="pill pill-muted">${p.cat}</span></td>
+          <td class="num-col tabular" style="color:var(--ink-3)">¥${p.cost.toFixed(2)}</td>
+          <td class="num-col tabular" style="font-weight:800">¥${p.price.toFixed(2)}</td>
+          <td class="num-col">${stockCell}</td>
+          <td class="num-col">
+            <button class="w-icon-btn" style="display:inline-flex" onclick="openWebModal('product','${p.barcode}')">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            </button>
+            <button class="w-icon-btn" style="display:inline-flex;color:var(--err)" onclick="toast('已删除 ${p.name}')">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function setOrderRange(el, range) {
+    el.parentElement.querySelectorAll('.chip-filter').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    const data = {
+      today: { rev: '¥2,846.50', cnt: '142', profit: '¥912.40', avg: '¥20.05', bars: [22, 38, 65, 84, 52, 74, 100, 68] },
+      week:  { rev: '¥19,420.00', cnt: '986', profit: '¥6,214.00', avg: '¥19.70', bars: [64, 72, 68, 82, 95, 100, 88, 76] },
+      month: { rev: '¥82,190.40', cnt: '4,120', profit: '¥26,300.90', avg: '¥19.95', bars: [55, 62, 78, 70, 85, 92, 100, 80] },
+      all:   { rev: '¥412,860.00', cnt: '20,841', profit: '¥132,115.00', avg: '¥19.81', bars: [42, 54, 66, 72, 81, 88, 94, 100] },
+    }[range];
+    document.getElementById('ord-rev').textContent = data.rev;
+    document.getElementById('ord-cnt').textContent = data.cnt;
+    document.getElementById('ord-profit').textContent = data.profit;
+    document.getElementById('ord-avg').textContent = data.avg;
+    renderOrderBars(data.bars);
+  }
+
+  function renderOrderBars(vals) {
+    const labels = ['08', '10', '12', '14', '16', '18', '20', '22'];
+    document.getElementById('ord-bars').innerHTML = vals.map((v, i) => `
+      <div class="bar-col ${v === 100 ? 'peak' : ''}">
+        <div class="bar-fill" style="height:${Math.max(12, v * 0.72)}px"></div>
+        <span class="bar-lbl mono">${labels[i]}</span>
+      </div>
+    `).join('');
+  }
+
+  function renderWebOrders() {
+    const badge = ch => ch === 'wx'
+      ? '<span class="pill pill-ok">微信</span>'
+      : ch === 'ali' ? '<span class="pill pill-info">支付宝</span>'
+      : '<span class="pill pill-warn">人工</span>';
+    document.getElementById('w-ord-tbody').innerHTML = ORDERS.map(o => `
+      <tr>
+        <td class="mono" style="color:var(--ink-2)">#${o.id.slice(-6)}</td>
+        <td>${o.dev}</td>
+        <td>${badge(o.ch)}</td>
+        <td class="num-col tabular">${o.items}</td>
+        <td class="num-col tabular" style="font-weight:800">¥${o.amount.toFixed(2)}</td>
+        <td class="num-col mono" style="color:var(--ink-3)">${o.time}</td>
+      </tr>
+    `).join('');
+  }
+
+  function toggleSwitch(btn) {
+    btn.classList.toggle('on');
+    markCfgDirty();
+  }
+  function markCfgDirty() {
+    document.getElementById('w-cfg-save').textContent = '保存 ·';
+  }
+  function saveConfig() {
+    document.getElementById('w-cfg-save').textContent = '保存';
+    toast('配置已下发 (r19)');
+  }
+
+  function selectPitr(pct, label, node) {
+    document.getElementById('pitr-fill').style.width = pct + '%';
+    document.getElementById('pitr-selected').textContent = label;
+    document.querySelectorAll('.pitr-node').forEach(n => n.classList.remove('active'));
+    node.classList.add('active');
+  }
+  function addPitrBookmark() {
+    toast('已记录当前时间点书签');
+  }
+
+  function toggleWebLogin(force) {
+    const el = document.getElementById('w-login-overlay');
+    const next = typeof force === 'boolean' ? force : !el.classList.contains('open');
+    el.classList.toggle('open', next);
+  }
+
+  function openWebModal(type, barcode) {
+    const box = document.getElementById('w-modal-content');
+    if (type === 'product') {
+      const p = PRODUCTS.find(x => x.barcode === barcode);
+      box.innerHTML = `
+        <div class="w-modal-head">
+          <span>${p ? '编辑商品' : '新增商品'}</span>
+          <button class="w-icon-btn" onclick="closeWebModal()">✕</button>
+        </div>
+        <div class="w-modal-body">
+          <div class="field-grid">
+            <div class="field"><label>条码</label><input class="input mono" value="${p ? p.barcode : ''}" placeholder="690..."/></div>
+            <div class="field"><label>分类</label><input class="input" value="${p ? p.cat : ''}" placeholder="饮品"/></div>
+          </div>
+          <div class="field"><label>名称</label><input class="input" value="${p ? p.name : ''}"/></div>
+          <div class="field-grid">
+            <div class="field"><label>售价 (¥)</label><input class="input mono" value="${p ? p.price.toFixed(2) : ''}"/></div>
+            <div class="field"><label>进价 (¥)</label><input class="input mono" value="${p ? p.cost.toFixed(2) : ''}"/></div>
+            <div class="field"><label>库存</label><input class="input mono" value="${p && p.stock !== null ? p.stock : ''}"/></div>
+            <div class="field"><label>规格</label><input class="input" value="${p ? p.spec : ''}"/></div>
+          </div>
+        </div>
+        <div class="w-modal-foot">
+          <button class="btn sm" onclick="closeWebModal()">取消</button>
+          <button class="btn sm primary" onclick="closeWebModal();toast('已保存并同步')">保存</button>
+        </div>
+      `;
+    } else {
+      box.innerHTML = `
+        <div class="w-modal-head">
+          <span>权限与会话</span>
+          <button class="w-icon-btn" onclick="closeWebModal()">✕</button>
+        </div>
+        <div class="w-modal-body">
+          <div style="display:flex;gap:8px">
+            <input class="input" style="flex:1" placeholder="新增管理员邮箱"/>
+            <button class="btn sm primary" onclick="toast('已加入白名单')">添加</button>
+          </div>
+          <div class="m-list-card">
+            <div class="m-list-row">
+              <div><div style="font-size:13px;font-weight:700">owner@baihui.store</div><div style="font-size:11px;color:var(--ink-3)">Owner</div></div>
+              <span class="pill pill-brand">固定</span>
+            </div>
+            <div class="m-list-row">
+              <div><div style="font-size:13px;font-weight:700">MacBook Pro · Web</div><div class="mono" style="font-size:11px;color:var(--ink-3)">当前会话</div></div>
+              <span class="pill pill-ok">在线</span>
+            </div>
+          </div>
+        </div>
+        <div class="w-modal-foot">
+          <button class="btn sm" onclick="closeWebModal()">关闭</button>
+        </div>
+      `;
+    }
+    document.getElementById('w-modal-scrim').classList.add('open');
+  }
+  function closeWebModal() {
+    document.getElementById('w-modal-scrim').classList.remove('open');
+  }
+
+  /* ==========================================================================
+     Manager Mobile Logic
+     ========================================================================== */
+  function switchMobileTab(tab, btn) {
+    document.querySelectorAll('.m-nav-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.m-pane').forEach(p => p.classList.toggle('active', p.id === 'm-tab-' + tab));
+  }
+
+  function setMobileOrdChip(el) {
+    el.parentElement.querySelectorAll('.chip-filter').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    toast('已切换范围：' + el.textContent);
+  }
+
+  function renderMobileLists() {
+    const mq = ((document.getElementById('m-prod-search') || {}).value || '').trim().toLowerCase();
+    const mProds = PRODUCTS.filter(p => !mq || p.name.toLowerCase().includes(mq) || p.barcode.toLowerCase().includes(mq)).slice(0, 8);
+    document.getElementById('m-prod-list').innerHTML = mProds.map(p => `
+      <div class="m-list-row">
+        <div style="min-width:0">
+          <div style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.name}</div>
+          <div class="mono" style="font-size:11px;color:var(--ink-3)">${p.barcode}</div>
+        </div>
+        <div class="tabular" style="font-size:14.5px;font-weight:800">¥${p.price.toFixed(2)}</div>
+      </div>
+    `).join('');
+
+    document.getElementById('m-ord-list').innerHTML = ORDERS.map(o => `
+      <div class="m-list-row">
+        <div>
+          <div class="tabular" style="font-size:14.5px;font-weight:800">¥${o.amount.toFixed(2)}</div>
+          <div class="mono" style="font-size:11px;color:var(--ink-3)">#${o.id.slice(-6)} · ${o.time}</div>
+        </div>
+        <span class="pill ${o.ch === 'wx' ? 'pill-ok' : o.ch === 'ali' ? 'pill-info' : 'pill-warn'}">${o.ch === 'wx' ? '微信' : o.ch === 'ali' ? '支付宝' : '人工'}</span>
+      </div>
+    `).join('');
+  }
+
+  /* ==========================================================================
+     Procedural Crisp SVG QR Generator (Offline-safe)
+     ========================================================================== */
+  function makeQrSvg(seed, size, accent) {
+    const n = 21;
+    let h = seed;
+    const rand = () => { h = (h * 1664525 + 1013904223) >>> 0; return h / 4294967296; };
+    const cells = [];
+    const inFinder = (r, c) =>
+      (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (inFinder(r, c)) continue;
+        if (rand() > 0.52) cells.push(`<rect x="${c}" y="${r}" width="1" height="1" fill="#111214"/>`);
+      }
+    }
+    const finder = (x, y) => `
+      <rect x="${x}" y="${y}" width="7" height="7" fill="#111214"/>
+      <rect x="${x+1}" y="${y+1}" width="5" height="5" fill="#fff"/>
+      <rect x="${x+2}" y="${y+2}" width="3" height="3" fill="${accent}"/>
+    `;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges">
+      <rect width="${n}" height="${n}" fill="#fff"/>
+      ${finder(0,0)}${finder(n-7,0)}${finder(0,n-7)}
+      ${cells.join('')}
+    </svg>`;
+  }
+
+  /* ==========================================================================
+     Init
+     ========================================================================== */
+  function updateClock() {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+    document.getElementById('k-clock').textContent = t;
+    document.getElementById('k-standby-clock').textContent = t;
+  }
+
+  document.getElementById('qr-wx').innerHTML = makeQrSvg(4219, 168, '#07C160');
+  document.getElementById('qr-ali').innerHTML = makeQrSvg(9187, 168, '#1677FF');
+  document.getElementById('mgr-qr-wx').innerHTML = makeQrSvg(4219, 112, '#07C160');
+  document.getElementById('mgr-qr-ali').innerHTML = makeQrSvg(9187, 112, '#1677FF');
+
+  updateClock();
+  setInterval(updateClock, 15000);
+  renderCart();
+  renderWebProducts();
+  renderOrderBars([22, 38, 65, 84, 52, 74, 100, 68]);
+  renderWebOrders();
+  renderMobileLists();
+</script>
+</body>
+</html>

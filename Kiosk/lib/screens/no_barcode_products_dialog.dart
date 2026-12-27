@@ -122,9 +122,9 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
 
             return Column(
               children: [
-                // 56dp Sharp Top Bar
+                // 54dp Sharp Top Bar
                 Container(
-                  height: 56,
+                  height: 54,
                   decoration: BoxDecoration(
                     color: k.bg,
                     border: Border(bottom: BorderSide(color: k.ruleHard)),
@@ -133,57 +133,22 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                     children: [
                       const SizedBox(width: 20),
                       Text(
-                        l10n.noBarcodeProductsTitle,
+                        '无条码',
                         style: TextStyle(
-                          fontSize: 19,
+                          fontSize: 17,
                           fontWeight: FontWeight.w800,
                           color: k.ink,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: k.panel,
-                          borderRadius: BorderRadius.circular(KioskTheme.rSm),
-                          border: Border.all(color: k.line),
-                        ),
-                        child: RichText(
-                          text: TextSpan(
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: k.ink2,
-                              fontFeatures: KioskTheme.tabular,
-                            ),
-                            children: [
-                              const TextSpan(text: '已选无条码 '),
-                              TextSpan(
-                                text: '$_noBarcodeSelectedCount',
-                                style: KioskTheme.mono(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: k.brand,
-                                ),
-                              ),
-                              const TextSpan(text: ' 件'),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      // Compact search box on wide screens
-                      if (isWide && noBarcode.length > 6) ...[
+                      const SizedBox(width: 14),
+                      if (isWide && noBarcode.length > 6)
                         SizedBox(
                           width: 200,
-                          height: 36,
+                          height: 34,
                           child: TextField(
                             style: TextStyle(fontSize: 13, color: k.ink),
                             decoration: InputDecoration(
-                              hintText: l10n.searchProducts,
+                              hintText: '搜索',
                               prefixIcon: Icon(
                                 Icons.search,
                                 size: 17,
@@ -197,20 +162,21 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                             onChanged: (v) => setState(() => _query = v),
                           ),
                         ),
-                        const SizedBox(width: 14),
-                      ],
+                      const Spacer(),
                       // Flush right orange CTA
                       KioskBrandCta(
                         onTap: () => Navigator.pop(context),
-                        height: 56,
+                        height: 54,
                         borderRadius: 0,
                         padding: const EdgeInsets.symmetric(horizontal: 28),
-                        child: const Center(
+                        child: Center(
                           child: Text(
-                            '选好了 ✓',
-                            style: TextStyle(
+                            _noBarcodeSelectedCount > 0
+                                ? '完成 ($_noBarcodeSelectedCount)'
+                                : '完成',
+                            style: const TextStyle(
                               fontSize: 15,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
@@ -330,13 +296,9 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
 
   Widget _buildProductCard(KioskColors k, Product p, int qty) {
     final selected = qty > 0;
-    final categoryLabel =
-        (p.type != null && p.type!.trim().isNotEmpty) ? p.type!.trim() : '无条码';
-    final sizeLabel =
-        (p.size != null && p.size!.trim().isNotEmpty) ? p.size!.trim() : '';
 
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: selected ? k.brandTint : k.card,
         borderRadius: BorderRadius.circular(KioskTheme.rLg),
@@ -352,52 +314,16 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
           GestureDetector(
             onTap: () => _handleAdd(p),
             behavior: HitTestBehavior.opaque,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        categoryLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: k.ink3,
-                        ),
-                      ),
-                    ),
-                    if (sizeLabel.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        sizeLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: k.ink3,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  p.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                    color: k.ink,
-                    height: 1.2,
-                  ),
-                ),
-              ],
+            child: Text(
+              p.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: k.ink,
+                height: 1.25,
+              ),
             ),
           ),
           Row(
@@ -407,7 +333,7 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
               Text(
                 '¥${p.price.toStringAsFixed(2)}',
                 style: TextStyle(
-                  fontSize: 19,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
                   color: selected ? k.brand : k.ink,
                   fontFeatures: KioskTheme.tabular,
@@ -420,14 +346,14 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                     if (widget.onRemove != null)
                       KioskHardwareButton(
                         onTap: () => _handleRemove(p),
-                        width: 34,
-                        height: 34,
+                        width: 32,
+                        height: 32,
                         invertOnPress: true,
                         child: Center(
                           child: Text(
                             '−',
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w700,
                               color: k.ink,
                               height: 1.0,
@@ -436,12 +362,12 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                         ),
                       ),
                     SizedBox(
-                      width: 28,
+                      width: 26,
                       child: Text(
                         '$qty',
                         textAlign: TextAlign.center,
                         style: KioskTheme.mono(
-                          fontSize: 15,
+                          fontSize: 14,
                           fontWeight: FontWeight.w800,
                           color: k.ink,
                         ),
@@ -449,15 +375,15 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
                     ),
                     KioskBrandCta(
                       onTap: () => _handleAdd(p),
-                      width: 34,
-                      height: 34,
+                      width: 32,
+                      height: 32,
                       borderRadius: KioskTheme.rMd,
                       padding: EdgeInsets.zero,
                       child: const Center(
                         child: Text(
                           '+',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: 17,
                             fontWeight: FontWeight.w700,
                             height: 1.0,
                           ),
@@ -469,17 +395,18 @@ class _NoBarcodeProductsDialogState extends State<NoBarcodeProductsDialog> {
               else
                 KioskHardwareButton(
                   onTap: () => _handleAdd(p),
-                  height: 34,
+                  width: 32,
+                  height: 32,
                   backgroundColor: k.panel,
                   invertOnPress: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Center(
                     child: Text(
-                      '+ 加入',
+                      '+',
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 17,
                         fontWeight: FontWeight.w700,
                         color: k.ink,
+                        height: 1.0,
                       ),
                     ),
                   ),

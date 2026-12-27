@@ -213,7 +213,7 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
             children: [
               Expanded(
                 child: Text(
-                  hasInput ? _input : '输入条码或后 4 位尾号',
+                  hasInput ? _input : '690...',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: hasInput
@@ -223,10 +223,11 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
                           color: k.ink,
                           letterSpacing: 2.0,
                         )
-                      : TextStyle(
-                          fontSize: 16,
+                      : KioskTheme.mono(
+                          fontSize: 20,
                           fontWeight: FontWeight.w600,
                           color: k.ink3,
+                          letterSpacing: 1.5,
                         ),
                 ),
               ),
@@ -265,13 +266,10 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
                 ? const Center(child: CircularProgressIndicator())
                 : !hasInput
                     ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child: Text(
-                            '使用右侧数字键盘输入条码或条码尾号，系统将实时匹配本地商品库',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 14, color: k.ink2),
-                          ),
+                        child: Icon(
+                          Icons.qr_code_scanner_rounded,
+                          size: 40,
+                          color: k.lineStrong,
                         ),
                       )
                     : _suggestions.isEmpty
@@ -369,32 +367,21 @@ class _ManualBarcodeDialogState extends State<ManualBarcodeDialog> {
 
     return Column(
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'KEYPAD',
+        Align(
+          alignment: Alignment.centerRight,
+          child: GestureDetector(
+            onTap: () =>
+                setState(() => _showAlphaPrefixes = !_showAlphaPrefixes),
+            behavior: HitTestBehavior.opaque,
+            child: Text(
+              _showAlphaPrefixes ? '收起前缀' : '+ NB-',
               style: KioskTheme.mono(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: k.ink3,
-                letterSpacing: 1.8,
+                color: k.brand,
               ),
             ),
-            GestureDetector(
-              onTap: () =>
-                  setState(() => _showAlphaPrefixes = !_showAlphaPrefixes),
-              behavior: HitTestBehavior.opaque,
-              child: Text(
-                _showAlphaPrefixes ? '隐藏字母前缀' : '+ NB- / 字母前缀',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: k.brand,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
         const SizedBox(height: 8),
         if (_showAlphaPrefixes) ...[

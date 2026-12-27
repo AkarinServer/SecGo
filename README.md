@@ -1,3 +1,11 @@
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/secgo-lockup-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/secgo-lockup.svg">
+    <img alt="SecGo" src="assets/branding/secgo-lockup.svg" height="44">
+  </picture>
+</p>
+
 # SecGo — Offline-First + Cloud-Synced Self-Checkout Ecosystem
 
 [English](README.md) | [中文](README_zh.md)
