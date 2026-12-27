@@ -105,6 +105,7 @@ class SupervisorDaemonService : Service() {
         startForegroundNotification()
         SystemIntegrationHelper.ensureKioskNotificationListenerEnabled(this)
         SystemIntegrationHelper.ensureKioskSystemDefaults(this)
+        reclaimOtaStorage(allowDropRollbackSnapshot = true)
         snapshotCurrentKioskIfNeeded()
 
         // Watchdog + heartbeat tick every 15 seconds
@@ -531,6 +532,7 @@ class SupervisorDaemonService : Service() {
             targetVersionCode = verify.versionCode,
             installRole = ROLE_SUPERVISOR,
             allowDowngrade = false,
+            deleteSourceAfterWrite = true,
         )
         return true
     }
@@ -557,6 +559,7 @@ class SupervisorDaemonService : Service() {
         }
 
         val apkFile = File(getOtaDir(), "kiosk_${artifact.versionCode}.apk")
+        reclaimOtaStorage(keepFile = apkFile, allowDropRollbackSnapshot = true)
         val alreadyDownloaded = apkFile.exists() && PackageVerifier.verifySha256(apkFile, artifact.sha256)
         if (!alreadyDownloaded) {
             appOtaState = AppOtaState.DOWNLOADING
@@ -640,6 +643,7 @@ class SupervisorDaemonService : Service() {
             return
         }
 
+        reclaimOtaStorage(allowDropRollbackSnapshot = true)
         val stagedFile = File(getOtaDir(), "lan_${target}_${System.currentTimeMillis()}.bin")
         try {
             contentResolver.openInputStream(uri)?.use { input ->
@@ -712,13 +716,25 @@ class SupervisorDaemonService : Service() {
                 appOtaState = AppOtaState.INSTALLING
                 appOtaDetail = "Installing LAN Supervisor v${verify.versionName}..."
                 broadcastStatusToKiosk()
-                apkInstaller.installApk(
-                    apkFile = stagedFile,
-                    targetPackage = OtaProtocol.SUPERVISOR_PACKAGE,
-                    targetVersionCode = verify.versionCode,
-                    installRole = ROLE_SUPERVISOR,
-                    allowDowngrade = false,
-                )
+                try {
+                    apkInstaller.installApk(
+                        apkFile = stagedFile,
+                        targetPackage = OtaProtocol.SUPERVISOR_PACKAGE,
+                        targetVersionCode = verify.versionCode,
+                        installRole = ROLE_SUPERVISOR,
+                        allowDowngrade = false,
+                        deleteSourceAfterWrite = true,
+                    )
+                } catch (e: Exception) {
+                    try {
+                        stagedFile.delete()
+                    } catch (_: Exception) {
+                    }
+                    config.lastError = "Failed to commit Supervisor install: ${e.message}"
+                    appOtaState = AppOtaState.ERROR
+                    appOtaDetail = config.lastError ?: ""
+                    broadcastStatusToKiosk()
+                }
             }
             "system" -> {
                 val romVersion = intent.getStringExtra("rom_version") ?: "lan-system-ota"
@@ -738,6 +754,7 @@ class SupervisorDaemonService : Service() {
     }
 
     private fun installVerifiedKioskApk(apkFile: File, versionCode: Long, versionName: String) {
+        reclaimOtaStorage(keepFile = apkFile, allowDropRollbackSnapshot = true)
         snapshotCurrentKioskIfNeeded()
         requestKioskDbBackup()
         appOtaState = AppOtaState.INSTALLING
@@ -751,8 +768,13 @@ class SupervisorDaemonService : Service() {
                 targetVersionCode = versionCode,
                 installRole = ROLE_KIOSK,
                 allowDowngrade = false,
+                deleteSourceAfterWrite = true,
             )
         } catch (e: Exception) {
+            try {
+                apkFile.delete()
+            } catch (_: Exception) {
+            }
             config.lastError = "Failed to commit Kiosk install: ${e.message}"
             appOtaState = AppOtaState.ERROR
             appOtaDetail = config.lastError ?: ""
@@ -945,9 +967,56 @@ class SupervisorDaemonService : Service() {
         }
     }
 
+    private fun getAvailableDataBytes(): Long {
+        return try {
+            StatFs(storageContext.filesDir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
+    private fun reclaimOtaStorage(
+        keepFile: File? = null,
+        allowDropRollbackSnapshot: Boolean = false,
+    ) {
+        apkInstaller.abandonStaleSessions()
+        val otaDir = getOtaDir()
+        val rollbackFile = getLastGoodKioskFile()
+        val keepPath = keepFile?.absolutePath
+        otaDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            if (f.absolutePath == keepPath) return@forEach
+            if (f.absolutePath == rollbackFile.absolutePath) return@forEach
+            val n = f.name.lowercase()
+            if (n.endsWith(".apk") || n.endsWith(".bin") || n.endsWith(".part")) {
+                try {
+                    f.delete()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        listOfNotNull(cacheDir, storageContext.cacheDir).distinct().forEach { dir ->
+            dir.listFiles()?.forEach { child ->
+                try {
+                    child.deleteRecursively()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (allowDropRollbackSnapshot && rollbackFile.exists() && getAvailableDataBytes() < MIN_FREE_BYTES_FOR_ROLLBACK_SNAPSHOT) {
+            try {
+                if (rollbackFile.delete()) {
+                    Log.i(TAG, "Reclaimed rollback APK snapshot due to low /data space")
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun snapshotCurrentKioskIfNeeded() {
         // Never overwrite the last-known-good rollback APK while an upgrade is still unverified
         if (config.pendingHealthCheckTargetVersion > 0L) return
+        if (getAvailableDataBytes() < MIN_FREE_BYTES_FOR_ROLLBACK_SNAPSHOT) return
         val installedCode = PackageVerifier.getInstalledVersionCode(this, OtaProtocol.KIOSK_PACKAGE)
         if (installedCode > 0L &&
             (config.lastGoodKioskVersionCode != installedCode || !getLastGoodKioskFile().exists())
@@ -1249,6 +1318,7 @@ class SupervisorDaemonService : Service() {
         private const val REQUIRED_HEALTHY_HEARTBEATS = 2
         private const val NIGHTLY_BACKUP_ACK_TIMEOUT_MS = 10 * 60_000L
         private const val DEFERRED_REBOOT_TIMEOUT_MS = 30 * 60_000L
+        private const val MIN_FREE_BYTES_FOR_ROLLBACK_SNAPSHOT = 512L * 1024L * 1024L
 
         const val ROLE_KIOSK = "kiosk"
         const val ROLE_SUPERVISOR = "supervisor"

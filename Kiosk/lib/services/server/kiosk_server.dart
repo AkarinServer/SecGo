@@ -718,6 +718,20 @@ class KioskServerService {
           return Response(503, body: 'OTA staging directory unavailable');
         }
 
+        // Purge stale LAN staging artifacts so /data never fills up across OTA pushes
+        try {
+          final dir = Directory(stagingDir);
+          if (await dir.exists()) {
+            await for (final entity in dir.list()) {
+              if (entity is File) {
+                try {
+                  await entity.delete();
+                } catch (_) {}
+              }
+            }
+          }
+        } catch (_) {}
+
         final ext = target == 'system' ? 'zip' : 'apk';
         stagedFile = File(
           join(stagingDir, 'lan_${target}_${DateTime.now().millisecondsSinceEpoch}.$ext'),
