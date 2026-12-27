@@ -220,10 +220,10 @@ object OtaPolicy {
      * All downloaded packages are verified against expected SHA-256 + matching APK signing cert.
      */
     val DEFAULT_GITHUB_MIRRORS: List<String> = listOf(
-        "https://cdn.gh-proxy.org",
         "https://edgeone.gh-proxy.org",
-        "https://hk.gh-proxy.org",
         "https://gh-proxy.com",
+        "https://wget.la",
+        "https://cdn.gh-proxy.org",
     )
 
     /**

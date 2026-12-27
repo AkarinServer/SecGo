@@ -43,6 +43,10 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Target HST-D1 RK3399 (arm64-v8a) — trims APK from ~71 MB to ~35 MB for low-storage /data OTA
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {

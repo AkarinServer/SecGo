@@ -27,19 +27,35 @@ class SilentApkInstaller(private val context: Context) {
             PackageManager.PERMISSION_GRANTED || isDeviceOwner()
     }
 
+    fun abandonStaleSessions() {
+        try {
+            val pi = context.packageManager.packageInstaller
+            for (info in pi.mySessions) {
+                try {
+                    pi.abandonSession(info.sessionId)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun installApk(
         apkFile: File,
         targetPackage: String,
         targetVersionCode: Long,
         installRole: String, // "kiosk" | "supervisor" | "kiosk_rollback"
         allowDowngrade: Boolean = false,
+        deleteSourceAfterWrite: Boolean = false,
     ): Int {
+        abandonStaleSessions()
         val packageInstaller = context.packageManager.packageInstaller
+        val apkLength = apkFile.length()
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL,
         ).apply {
             setAppPackageName(targetPackage)
-            setSize(apkFile.length())
+            setSize(apkLength)
             if (allowDowngrade) {
                 enableDowngradeReflect(this)
             }
@@ -50,7 +66,7 @@ class SilentApkInstaller(private val context: Context) {
         try {
             session = packageInstaller.openSession(sessionId)
             FileInputStream(apkFile).use { input ->
-                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                session.openWrite("base.apk", 0, apkLength).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val read = input.read(buffer)
@@ -58,6 +74,12 @@ class SilentApkInstaller(private val context: Context) {
                         output.write(buffer, 0, read)
                     }
                     session.fsync(output)
+                }
+            }
+            if (deleteSourceAfterWrite) {
+                try {
+                    apkFile.delete()
+                } catch (_: Exception) {
                 }
             }
 
