@@ -379,9 +379,9 @@ class _SettingsScreenState extends State<SettingsScreen>
           children: [
             Column(
               children: [
-                // 58dp Architectural Top Bar
+                // 54dp Architectural Top Bar
                 Container(
-                  height: 58,
+                  height: 54,
                   decoration: BoxDecoration(
                     color: k.bg,
                     border: Border(bottom: BorderSide(color: k.ruleHard)),
@@ -390,21 +390,21 @@ class _SettingsScreenState extends State<SettingsScreen>
                     children: [
                       KioskHardwareButton(
                         onTap: () => Navigator.pop(context),
-                        height: 58,
+                        height: 54,
                         borderRadius: 0,
                         invertOnPress: true,
                         backgroundColor: k.card,
                         customBorder: Border(
                           right: BorderSide(color: k.ruleHard),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.arrow_back_rounded, size: 18, color: k.ink),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             Text(
-                              '返回收银台',
+                              '返回',
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
@@ -418,9 +418,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                       const KioskBrandLogo(size: 22),
                       const SizedBox(width: 10),
                       Text(
-                        '终端配对与本机维护',
+                        '本机维护',
                         style: TextStyle(
-                          fontSize: 17,
+                          fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: k.ink,
                         ),
@@ -429,11 +429,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                       Padding(
                         padding: const EdgeInsets.only(right: 20),
                         child: Text(
-                          'UNIT $kioskId',
+                          kioskId,
                           style: KioskTheme.mono(
                             fontSize: 12,
                             color: k.ink3,
-                            letterSpacing: 1.8,
+                            letterSpacing: 1.2,
                           ),
                         ),
                       ),
@@ -546,12 +546,11 @@ class _SettingsScreenState extends State<SettingsScreen>
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'PAIRING QR',
-                  style: KioskTheme.mono(
-                    fontSize: 11,
+                  '配对码',
+                  style: TextStyle(
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: k.ink3,
-                    letterSpacing: 1.8,
+                    color: k.ink2,
                   ),
                 ),
                 Container(
@@ -561,7 +560,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     borderRadius: BorderRadius.circular(KioskTheme.rSm),
                   ),
                   child: Text(
-                    _isServerRunning ? '● API 服务就绪' : '● 未获取到 IP',
+                    _isServerRunning ? '● 就绪' : '● 无 IP',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -638,36 +637,12 @@ class _SettingsScreenState extends State<SettingsScreen>
             Text(
               _serverService.ipAddress != null
                   ? '${_serverService.ipAddress}:${_serverService.port}'
-                  : '无有效局域网地址',
+                  : '无局域网 IP',
               textAlign: TextAlign.center,
               style: KioskTheme.mono(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: k.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '使用手机端 Manager App 扫码配对',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, color: k.ink2),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: k.brandTint,
-                borderRadius: BorderRadius.circular(KioskTheme.rMd),
-                border: Border.all(color: k.brandBorder),
-              ),
-              child: Text(
-                '门店名称、主题外观、商品改价、收款码、修改 PIN 与 OTA 升级均已迁至 Manager App 统一远程管理。',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.45,
-                  fontWeight: FontWeight.w600,
-                  color: k.ink2,
-                ),
               ),
             ),
           ],
@@ -677,13 +652,9 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   Widget _buildLocalControls(KioskColors k, AppLocalizations l10n) {
-    final hotspotSubtitle = _hotspotMode == 'system'
-        ? (_hotspotSsid != null
-            ? 'SSID: $_hotspotSsid / PASS: ${_hotspotPassword ?? '-'}'
-            : l10n.hotspotChangeInSystemSettings)
-        : (_hotspotEnabled && _hotspotSsid != null
-            ? 'SSID: $_hotspotSsid / PASS: ${_hotspotPassword ?? '-'}'
-            : '无门店 Wi-Fi 时可开启本机热点供手机直连配对');
+    final hotspotSubtitle = _hotspotSsid != null
+        ? '$_hotspotSsid / ${_hotspotPassword ?? '-'}'
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -707,7 +678,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   Expanded(
                     child: _statCell(
                       k,
-                      label: 'LOCAL SKU',
+                      label: '商品',
                       value: _skuCount != null ? '$_skuCount' : '--',
                     ),
                   ),
@@ -715,9 +686,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                   Expanded(
                     child: _statCell(
                       k,
-                      label: 'TODAY PAID',
+                      label: '今日订单',
                       value: _todayPaidOrderCount != null
-                          ? '$_todayPaidOrderCount 笔'
+                          ? '$_todayPaidOrderCount'
                           : '--',
                     ),
                   ),
@@ -725,7 +696,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   Expanded(
                     child: _statCell(
                       k,
-                      label: 'KIOSK / ROM',
+                      label: '版本',
                       value: '$kioskVer · $romVer',
                       smallValue: true,
                     ),
@@ -744,7 +715,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             children: [
               _row(
                 k,
-                title: '便携热点（无路由器配对直连）',
+                title: '便携热点',
                 subtitle: hotspotSubtitle,
                 trailing: KioskSwitch(
                   value: _hotspotEnabled,
@@ -754,8 +725,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               Divider(height: 1, color: k.line),
               _row(
                 k,
-                title: '移动数据备用链路',
-                subtitle: l10n.mobileDataHint,
+                title: '移动数据',
                 trailing: KioskSwitch(
                   value: _mobileDataEnabled,
                   onChanged: _networkBusy ? null : _setMobileData,
@@ -764,10 +734,10 @@ class _SettingsScreenState extends State<SettingsScreen>
               Divider(height: 1, color: k.line),
               _row(
                 k,
-                title: '刷新本机局域网状态',
+                title: '局域网服务',
                 subtitle: _serverService.ipAddress != null
-                    ? '当前地址：${_serverService.ipAddress}:${_serverService.port}'
-                    : '未检测到有效局域网 IP',
+                    ? '${_serverService.ipAddress}:${_serverService.port}'
+                    : null,
                 trailing: KioskHardwareButton(
                   onTap: () async {
                     await _loadNetworkState();
@@ -780,7 +750,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Center(
                     child: Text(
-                      '刷新状态',
+                      '刷新',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -802,8 +772,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             children: [
               _row(
                 k,
-                title: '微信 / 支付宝通知监听权限',
-                subtitle: 'Android 系统要求在本机授予通知使用权，自动收款核销依赖此项',
+                title: '收款通知监听',
                 trailing: KioskHardwareButton(
                   onTap: () async {
                     await _notificationListenerService.openSettings();
@@ -817,7 +786,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Center(
                     child: Text(
-                      _notificationAccessEnabled ? '● 已授权' : '○ 去开启授权',
+                      _notificationAccessEnabled ? '● 已授权' : '○ 去授权',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -830,8 +799,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               Divider(height: 1, color: k.line),
               _row(
                 k,
-                title: '退出到系统桌面启动器',
-                subtitle: '需再次验证管理员 PIN，并自动暂停 Watchdog 守护 15 分钟',
+                title: '系统桌面',
                 trailing: KioskHardwareButton(
                   onTap: _openLauncher,
                   borderColor: k.err,

@@ -294,7 +294,7 @@ class _ScreenSaverState extends State<ScreenSaver> {
         color: const Color(0x9E09090B),
         child: Center(
           child: Container(
-            width: 460,
+            width: 380,
             margin: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: k.card,
@@ -306,28 +306,23 @@ class _ScreenSaverState extends State<ScreenSaver> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: k.panel,
-                    border: Border(bottom: BorderSide(color: k.line)),
-                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'IDLE TIMEOUT · 闲置提示',
-                        style: KioskTheme.mono(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: k.ink2,
-                          letterSpacing: 1.8,
+                        '继续结账？',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: k.ink,
                         ),
                       ),
                       Text(
                         '${_warningSecondsLeft}s',
                         style: KioskTheme.mono(
-                          fontSize: 18,
+                          fontSize: 22,
                           fontWeight: FontWeight.w800,
                           color: k.brand,
                         ),
@@ -335,46 +330,8 @@ class _ScreenSaverState extends State<ScreenSaver> {
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '您还在继续结账吗？',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: k.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      RichText(
-                        text: TextSpan(
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 1.6,
-                            color: k.ink2,
-                          ),
-                          children: [
-                            const TextSpan(text: '若无操作，系统将在 '),
-                            TextSpan(
-                              text: '$_warningSecondsLeft 秒',
-                              style: KioskTheme.mono(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                color: k.brand,
-                              ),
-                            ),
-                            const TextSpan(text: ' 后自动清空清单并进入待机屏保。'),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
                 Container(
-                  height: 54,
+                  height: 52,
                   decoration: BoxDecoration(
                     border: Border(top: BorderSide(color: k.ruleHard)),
                   ),
@@ -383,7 +340,7 @@ class _ScreenSaverState extends State<ScreenSaver> {
                       Expanded(
                         child: KioskHardwareButton(
                           onTap: () => _activateScreenSaver(clearCart: true),
-                          height: 54,
+                          height: 52,
                           borderRadius: 0,
                           invertOnPress: true,
                           customBorder: Border(
@@ -391,9 +348,9 @@ class _ScreenSaverState extends State<ScreenSaver> {
                           ),
                           child: Center(
                             child: Text(
-                              '清空并待机',
+                              '清空',
                               style: TextStyle(
-                                fontSize: 14,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w700,
                                 color: k.ink2,
                               ),
@@ -404,11 +361,11 @@ class _ScreenSaverState extends State<ScreenSaver> {
                       Expanded(
                         child: KioskBrandCta(
                           onTap: _dismissWarningAndContinue,
-                          height: 54,
+                          height: 52,
                           borderRadius: 0,
                           child: const Center(
                             child: Text(
-                              '继续结账',
+                              '继续',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w900,
@@ -435,9 +392,12 @@ class _ScreenSaverState extends State<ScreenSaver> {
     required String kioskId,
     required String welcomeMsg,
   }) {
-    final storeEn = deriveStoreEnglishSubtitle(storeName);
-    final cornerTag = deriveStoreCornerTag(storeName);
     final clockStr = DateFormat('HH:mm').format(_now);
+    final ctaLabel = (welcomeMsg.isNotEmpty &&
+            welcomeMsg != '直接扫描商品条码 · 或轻触屏幕开始结账' &&
+            welcomeMsg != '自助结账 · 扫码或触屏开始')
+        ? welcomeMsg
+        : '开始结账';
 
     return Positioned.fill(
       child: GestureDetector(
@@ -445,264 +405,146 @@ class _ScreenSaverState extends State<ScreenSaver> {
         onPanDown: (_) => _wakeUp(),
         behavior: HitTestBehavior.opaque,
         child: Material(
-          color: const Color(0xFF121419),
+          color: const Color(0xFF0E1015),
           child: Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xFF171A21), Color(0xFF101217)],
+                colors: [Color(0xFF161920), Color(0xFF0E1015)],
               ),
             ),
             child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    // Top quiet industrial annotations
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          cornerTag,
-                          style: KioskTheme.mono(
-                            fontSize: 11,
-                            color: const Color(0xFF6B7280),
-                            letterSpacing: 2.2,
-                          ),
-                        ),
-                        Text(
-                          'DAILY SUPPLY',
-                          style: KioskTheme.mono(
-                            fontSize: 11,
-                            color: const Color(0xFF6B7280),
-                            letterSpacing: 2.2,
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    // Center hero composition (zero continuous animation -> idle RK3399 CPU/GPU)
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final isWide = constraints.maxWidth >= 700;
-                          return Center(
-                            child: Column(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isWide = constraints.maxWidth >= 700;
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isWide)
+                            Row(
                               mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                if (isWide)
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.center,
-                                    children: [
-                                      const KioskBrandLogo(size: 84, forceDark: true),
-                                      const SizedBox(width: 28),
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            storeName,
-                                            style: const TextStyle(
-                                              fontSize: 44,
-                                              fontWeight: FontWeight.w700,
-                                              color: Color(0xFFF3F4F6),
-                                              letterSpacing: 1.5,
-                                              height: 1.05,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 10),
-                                          Text(
-                                            storeEn,
-                                            style: KioskTheme.mono(
-                                              fontSize: 13,
-                                              color: const Color(0xFF9CA3AF),
-                                              letterSpacing: 3.2,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 14),
-                                          _staticStandbyDots(),
-                                        ],
-                                      ),
-                                      Container(
-                                        width: 1,
-                                        height: 80,
-                                        margin: const EdgeInsets.symmetric(horizontal: 32),
-                                        color: const Color(0xFF2E333E),
-                                      ),
-                                      Text(
-                                        clockStr,
-                                        style: KioskTheme.mono(
-                                          fontSize: 68,
-                                          fontWeight: FontWeight.w200,
-                                          color: const Color(0xFFF3F4F6),
-                                          height: 1.0,
-                                          letterSpacing: -1.5,
-                                        ),
-                                      ),
-                                    ],
-                                  )
-                                else
-                                  Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const KioskBrandLogo(size: 64, forceDark: true),
-                                      const SizedBox(height: 16),
-                                      Text(
-                                        clockStr,
-                                        style: KioskTheme.mono(
-                                          fontSize: 56,
-                                          fontWeight: FontWeight.w200,
-                                          color: const Color(0xFFF3F4F6),
-                                          height: 1.0,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        storeName,
-                                        style: const TextStyle(
-                                          fontSize: 30,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFF3F4F6),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      _staticStandbyDots(),
-                                    ],
-                                  ),
-                                const SizedBox(height: 36),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 30,
-                                    vertical: 16,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF56B1E),
-                                    borderRadius: BorderRadius.circular(KioskTheme.rLg),
-                                    border: Border(
-                                      top: BorderSide(
-                                        color: Colors.white.withValues(alpha: 0.2),
-                                      ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          welcomeMsg,
-                                          style: const TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        color: Colors.white,
-                                        size: 22,
-                                      ),
-                                    ],
+                                const KioskBrandLogo(size: 68, forceDark: true),
+                                const SizedBox(width: 24),
+                                Text(
+                                  storeName,
+                                  style: const TextStyle(
+                                    fontSize: 38,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFF3F4F6),
+                                    letterSpacing: 0.8,
+                                    height: 1.05,
                                   ),
                                 ),
-                                const SizedBox(height: 22),
-                                const Wrap(
-                                  spacing: 16,
-                                  runSpacing: 8,
-                                  alignment: WrapAlignment.center,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    PaymentBrandBadge(
-                                      isWechat: true,
-                                      label: '微信支付',
-                                      textColor: Color(0xFF9CA3AF),
-                                      fontSize: 13,
-                                    ),
-                                    Text('·', style: TextStyle(color: Color(0xFF525866))),
-                                    PaymentBrandBadge(
-                                      isWechat: false,
-                                      label: '支付宝',
-                                      textColor: Color(0xFF9CA3AF),
-                                      fontSize: 13,
-                                    ),
-                                    Text('·', style: TextStyle(color: Color(0xFF525866))),
-                                    Text(
-                                      '无条码自助点选',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: Color(0xFF9CA3AF),
-                                      ),
-                                    ),
-                                  ],
+                                Container(
+                                  width: 1,
+                                  height: 70,
+                                  margin: const EdgeInsets.symmetric(horizontal: 32),
+                                  color: const Color(0xFF2D323E),
+                                ),
+                                Text(
+                                  clockStr,
+                                  style: KioskTheme.mono(
+                                    fontSize: 66,
+                                    fontWeight: FontWeight.w200,
+                                    color: const Color(0xFFF3F4F6),
+                                    height: 1.0,
+                                    letterSpacing: -1.5,
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const KioskBrandLogo(size: 60, forceDark: true),
+                                const SizedBox(height: 16),
+                                Text(
+                                  clockStr,
+                                  style: KioskTheme.mono(
+                                    fontSize: 54,
+                                    fontWeight: FontWeight.w200,
+                                    color: const Color(0xFFF3F4F6),
+                                    height: 1.0,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  storeName,
+                                  style: const TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFF3F4F6),
+                                  ),
                                 ),
                               ],
                             ),
-                          );
-                        },
+                          const SizedBox(height: 40),
+                          Container(
+                            height: 54,
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF56B1E),
+                              borderRadius: BorderRadius.circular(KioskTheme.rLg),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    ctaLabel,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 28),
+                          const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              PaymentBrandBadge(
+                                isWechat: true,
+                                label: '微信',
+                                textColor: Color(0xFF8B93A5),
+                                fontSize: 13,
+                              ),
+                              SizedBox(width: 18),
+                              PaymentBrandBadge(
+                                isWechat: false,
+                                label: '支付宝',
+                                textColor: Color(0xFF8B93A5),
+                                fontSize: 13,
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-
-                    // Bottom quiet annotations
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          '自助便利补给',
-                          style: TextStyle(
-                            fontSize: 11,
-                            letterSpacing: 2.0,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                        Text(
-                          'UNIT $kioskId +',
-                          style: KioskTheme.mono(
-                            fontSize: 11,
-                            color: const Color(0xFF6B7280),
-                            letterSpacing: 2.0,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
         ),
       ),
-    );
-  }
-
-  Widget _staticStandbyDots() {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 5,
-          height: 5,
-          decoration: BoxDecoration(
-            color: const Color(0xFFF56B1E),
-            borderRadius: BorderRadius.circular(1),
-          ),
-        ),
-        for (var i = 0; i < 3; i++) ...[
-          const SizedBox(width: 5),
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(
-              color: const Color(0xFF4B5563),
-              borderRadius: BorderRadius.circular(1),
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

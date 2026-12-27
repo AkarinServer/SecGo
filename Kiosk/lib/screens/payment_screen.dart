@@ -393,8 +393,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return '$m:$s';
   }
 
-  int get _totalQty => _items.fold(0, (s, it) => s + it.quantity);
-
   List<String> _sortedProviders() {
     final keys = _decodedQrs.keys.toList();
     int rank(String p) {
@@ -424,9 +422,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           children: [
             Column(
               children: [
-                // 58dp Architectural Top Bar
+                // 54dp Architectural Top Bar
                 Container(
-                  height: 58,
+                  height: 54,
                   decoration: BoxDecoration(
                     color: k.bg,
                     border: Border(bottom: BorderSide(color: k.ruleHard)),
@@ -435,21 +433,21 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     children: [
                       KioskHardwareButton(
                         onTap: () => Navigator.of(context).pop(),
-                        height: 58,
+                        height: 54,
                         borderRadius: 0,
                         invertOnPress: true,
                         backgroundColor: k.card,
                         customBorder: Border(
                           right: BorderSide(color: k.ruleHard),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.arrow_back_rounded, size: 18, color: k.ink),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             Text(
-                              '返回修改清单',
+                              '返回',
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
@@ -465,7 +463,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       Text(
                         '扫码支付',
                         style: TextStyle(
-                          fontSize: 17,
+                          fontSize: 16,
                           fontWeight: FontWeight.w800,
                           color: k.ink,
                         ),
@@ -474,11 +472,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       Padding(
                         padding: const EdgeInsets.only(right: 20),
                         child: Text(
-                          'UNIT $kioskId',
+                          kioskId,
                           style: KioskTheme.mono(
                             fontSize: 12,
                             color: k.ink3,
-                            letterSpacing: 1.8,
+                            letterSpacing: 1.2,
                           ),
                         ),
                       ),
@@ -551,7 +549,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final statusTint = _autoConfirmListening ? k.okTint : k.warnTint;
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
       decoration: BoxDecoration(
         color: k.card,
         border: Border(bottom: BorderSide(color: k.line)),
@@ -559,16 +557,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'AMOUNT PAYABLE · 应付金额',
-            style: KioskTheme.mono(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: k.ink3,
-              letterSpacing: 2.0,
-            ),
-          ),
-          const SizedBox(height: 10),
           SplitPriceText(
             amount: widget.totalAmount,
             color: k.brand,
@@ -577,13 +565,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
             currencySize: 24,
           ),
           const SizedBox(height: 16),
-          // Crisp Live Listener Bar
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: statusTint,
               borderRadius: BorderRadius.circular(KioskTheme.rMd),
-              border: Border.all(color: statusColor.withValues(alpha: 0.32)),
+              border: Border.all(color: statusColor.withValues(alpha: 0.28)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -594,10 +581,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(width: 8, height: 8, color: statusColor),
+                        Container(width: 7, height: 7, color: statusColor),
                         const SizedBox(width: 8),
                         Text(
-                          _autoConfirmListening ? '自动核销监听中' : '等待管理员手动确认',
+                          _autoConfirmListening ? '等待支付' : '待手动确认',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -608,7 +595,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     ),
                     if (_autoConfirmListening)
                       Text(
-                        '剩余 ${_formatCountdown(_remainingSeconds)}',
+                        _formatCountdown(_remainingSeconds),
                         style: KioskTheme.mono(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -666,48 +653,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
       child: Column(
         children: [
           _buildPayableCard(k),
-          // Order Verification List Header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            decoration: BoxDecoration(
-              color: k.panel,
-              border: Border(bottom: BorderSide(color: k.line)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '商品明细核对',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                  ),
-                ),
-                Text(
-                  '共 $_totalQty 件',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                    fontFeatures: KioskTheme.tabular,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Expanded(
             child: Container(
               color: k.bg,
               child: _items.isEmpty
                   ? Center(
                       child: Text(
-                        '订单号 ${widget.orderId}',
+                        widget.orderId,
                         style: KioskTheme.mono(fontSize: 12, color: k.ink3),
                       ),
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
                       itemCount: _items.length,
                       separatorBuilder: (_, _) =>
                           Divider(height: 1, color: k.line),
@@ -803,27 +760,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          l10n.scanQr,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w900,
-            color: k.ink,
-            letterSpacing: -0.3,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '付款到账后将自动语音播报并完成结账',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: k.ink2,
-          ),
-        ),
-        const SizedBox(height: 24),
         if (_isLoading)
           const Padding(
             padding: EdgeInsets.all(40),
@@ -843,24 +779,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 Icon(Icons.qr_code_2, size: 42, color: k.err),
                 const SizedBox(height: 10),
                 Text(
-                  l10n.failedQr,
+                  '未配置收款码',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                     color: k.err,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '请通过 Manager App 上传微信或支付宝收款码',
-                  style: TextStyle(fontSize: 13, color: k.ink2),
-                ),
               ],
             ),
           )
         else
           Wrap(
-            spacing: 22,
+            spacing: 26,
             runSpacing: 18,
             alignment: WrapAlignment.center,
             children: [
@@ -881,13 +812,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Text(
-              '未自动到账？管理员 PIN 手动确认',
+              l10n.adminConfirm,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: k.ink2.withValues(alpha: 0.7),
-                decoration: TextDecoration.underline,
-                decorationColor: k.ink2.withValues(alpha: 0.5),
+                color: k.ink3,
               ),
             ),
           ),
@@ -915,95 +844,43 @@ class _PaymentScreenState extends State<PaymentScreen> {
         ? '微信支付'
         : isAlipay
             ? l10n.paymentMethodAlipay
-            : '扫码收款';
-    final codeTag = isWechat
-        ? 'WECHAT'
-        : isAlipay
-            ? 'ALIPAY'
             : provider.toUpperCase();
-    final footerHint = isWechat
-        ? '打开微信扫一扫'
-        : isAlipay
-            ? '打开支付宝扫一扫'
-            : '请扫码付款';
-    final icon = isWechat
-        ? Icons.chat_bubble_rounded
-        : isAlipay
-            ? Icons.account_balance_wallet_rounded
-            : Icons.qr_code_2;
 
     return GestureDetector(
       onTap: _handleAdminTap,
       child: Container(
-        width: qrSize + 34,
+        width: qrSize + 36,
         decoration: BoxDecoration(
           color: k.card,
           borderRadius: BorderRadius.circular(KioskTheme.rLg),
-          border: Border.all(color: k.ruleHard, width: 1.2),
+          border: Border.all(color: k.lineStrong, width: 1.2),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              height: 42,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              height: 44,
               color: brandColor,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, color: Colors.white, size: 16),
-                      const SizedBox(width: 6),
-                      Text(
-                        label,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    codeTag,
-                    style: KioskTheme.mono(
-                      fontSize: 10,
-                      color: Colors.white.withValues(alpha: 0.85),
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                ],
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
             Container(
               color: Colors.white,
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               child: Image.memory(
                 bytes,
                 width: qrSize,
                 height: qrSize,
                 fit: BoxFit.contain,
                 gaplessPlayback: true,
-              ),
-            ),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(
-                color: k.card,
-                border: Border(top: BorderSide(color: k.line)),
-              ),
-              child: Text(
-                footerHint,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: k.ink2,
-                ),
               ),
             ),
           ],
@@ -1017,152 +894,51 @@ class _PaymentScreenState extends State<PaymentScreen> {
     required String kioskId,
   }) {
     return Positioned.fill(
-      child: Container(
-        color: k.bg,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.all(24),
+      child: GestureDetector(
+        onTap: _finishNow,
+        behavior: HitTestBehavior.opaque,
         child: Container(
-          width: 520,
-          decoration: BoxDecoration(
-            color: k.card,
-            borderRadius: BorderRadius.circular(KioskTheme.rLg),
-            border: Border.all(color: k.ruleHard, width: 2),
-          ),
-          clipBehavior: Clip.antiAlias,
+          color: k.bg,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+                width: 76,
+                height: 76,
                 decoration: BoxDecoration(
-                  color: k.ok,
-                  border: Border(bottom: BorderSide(color: k.ruleHard)),
+                  color: k.okTint,
+                  borderRadius: BorderRadius.circular(KioskTheme.rLg),
+                  border: Border.all(color: k.ok, width: 2),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.check_rounded,
-                          color: Colors.white,
-                          size: 30,
-                        ),
-                        SizedBox(width: 12),
-                        Text(
-                          '支付成功',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      'UNIT $kioskId',
-                      style: KioskTheme.mono(
-                        fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.85),
-                      ),
-                    ),
-                  ],
+                alignment: Alignment.center,
+                child: Icon(Icons.check_rounded, color: k.ok, size: 42),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '已支付',
+                style: TextStyle(
+                  color: k.ink,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.only(bottom: 20),
-                      decoration: BoxDecoration(
-                        border: Border(bottom: BorderSide(color: k.line)),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '实付金额${_totalQty > 0 ? "（共 $_totalQty 件）" : ""}',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: k.ink2,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '感谢惠顾，请带好您的商品与随身物品',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: k.ink3,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          SplitPriceText(
-                            amount: widget.totalAmount,
-                            color: k.ok,
-                            integerSize: 40,
-                            decimalSize: 20,
-                            currencySize: 19,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        RichText(
-                          text: TextSpan(
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: k.ink2,
-                              fontFeatures: KioskTheme.tabular,
-                            ),
-                            children: [
-                              TextSpan(
-                                text: '${_successSecondsLeft}s',
-                                style: KioskTheme.mono(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: k.brand,
-                                ),
-                              ),
-                              const TextSpan(text: ' 后自动返回收银台'),
-                            ],
-                          ),
-                        ),
-                        KioskBrandCta(
-                          onTap: _finishNow,
-                          height: 46,
-                          borderRadius: KioskTheme.rMd,
-                          padding: const EdgeInsets.symmetric(horizontal: 28),
-                          child: const Center(
-                            child: Text(
-                              '立即返回',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+              const SizedBox(height: 10),
+              SplitPriceText(
+                amount: widget.totalAmount,
+                color: k.ok,
+                integerSize: 44,
+                decimalSize: 22,
+                currencySize: 20,
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '${_successSecondsLeft}s',
+                style: KioskTheme.mono(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: k.ink3,
                 ),
               ),
             ],

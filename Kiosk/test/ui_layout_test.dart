@@ -148,7 +148,7 @@ void main() {
     expect(find.text('输入商品条码'), findsOneWidget);
     expect(find.text('确认'), findsOneWidget);
 
-    await tester.tap(find.text('+ NB- / 字母前缀'));
+    await tester.tap(find.text('+ NB-'));
     await tester.pump();
     expect(find.text('NB-'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -166,33 +166,32 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('百惠便利店'), findsOneWidget);
-    expect(find.text('UNIT 01'), findsOneWidget);
-    expect(find.text('请扫描商品条码'), findsOneWidget);
-    expect(find.text('无条码商品'), findsOneWidget);
-    expect(find.text('输入条码'), findsOneWidget);
-    expect(find.text('加购购物袋'), findsOneWidget);
+    expect(find.text('01'), findsOneWidget);
+    expect(find.text('扫码开始'), findsOneWidget);
+    expect(find.text('无条码'), findsOneWidget);
+    expect(find.text('输条码'), findsOneWidget);
+    expect(find.text('购物袋'), findsOneWidget);
 
     // Tap shopping bag to populate ledger
-    await tester.tap(find.text('加购购物袋'));
+    await tester.tap(find.text('购物袋'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('环保购物袋'), findsOneWidget);
-    expect(find.text('商品名称 / 规格'), findsOneWidget);
+    expect(find.text('商品'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Tap clear cart -> shows crisp confirmation modal -> confirm
-    await tester.tap(find.text('清空清单'));
+    await tester.tap(find.text('清空'));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('确认清空全部商品？'), findsOneWidget);
-    await tester.tap(find.text('确认清空'));
+    expect(find.text('清空清单？'), findsOneWidget);
+    await tester.tap(find.text('清空').last);
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('请扫描商品条码'), findsOneWidget);
+    expect(find.text('扫码开始'), findsOneWidget);
 
-    // Secret 3-tap UNIT 01 opens Admin PIN dialog
-    await tester.tap(find.text('UNIT 01'));
+    // Secret 3-tap 01 badge opens Admin PIN dialog
+    await tester.tap(find.text('01'));
     await tester.pump();
-    await tester.tap(find.text('UNIT 01'));
+    await tester.tap(find.text('01'));
     await tester.pump();
-    await tester.tap(find.text('UNIT 01'));
+    await tester.tap(find.text('01'));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('管理员确认'), findsOneWidget);
     await tester.tap(find.text('取消'));
@@ -229,8 +228,8 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
-      expect(find.text('返回修改清单'), findsOneWidget);
-      expect(find.text('商品明细核对'), findsOneWidget);
+      expect(find.text('返回'), findsOneWidget);
+      expect(find.text('扫码支付'), findsOneWidget);
       expect(find.text('农夫山泉饮用天然水'), findsOneWidget);
     }
   });
@@ -261,11 +260,11 @@ void main() {
     );
 
     await tester.pump(const Duration(milliseconds: 150));
-    expect(find.text('您还在继续结账吗？'), findsOneWidget);
+    expect(find.text('继续结账？'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Tap '清空并待机' -> enters LCD standby screen and fires idle callback
-    await tester.tap(find.text('清空并待机'));
+    // Tap '清空' -> enters LCD standby screen and fires idle callback
+    await tester.tap(find.text('清空'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(idleCleared, isTrue);
     expect(find.text('百惠便利店'), findsOneWidget);
@@ -286,10 +285,10 @@ void main() {
     await tester.pumpWidget(_wrapApp(const SettingsScreen()));
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('终端配对与本机维护'), findsOneWidget);
-    expect(find.text('PAIRING QR'), findsOneWidget);
-    expect(find.text('便携热点（无路由器配对直连）'), findsOneWidget);
-    expect(find.text('退出到系统桌面启动器'), findsOneWidget);
+    expect(find.text('本机维护'), findsOneWidget);
+    expect(find.text('配对码'), findsOneWidget);
+    expect(find.text('便携热点'), findsOneWidget);
+    expect(find.text('系统桌面'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

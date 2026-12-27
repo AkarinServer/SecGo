@@ -314,8 +314,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       final qty = _qtyOf(product.barcode);
       _showTicker(
         isError: false,
-        text: '已扫入 ${product.name}',
-        sub: '¥${product.price.toStringAsFixed(2)} · 当前 ×$qty',
+        text: product.name,
+        sub: '¥${product.price.toStringAsFixed(2)}  ×$qty',
       );
     }
 
@@ -369,7 +369,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   Future<void> _confirmClearCart() async {
     if (_cartList.isEmpty || _isCheckingOut) return;
     final k = KioskColors.of(context);
-    final count = _totalItems;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -382,39 +381,28 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         ),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
-          width: 420,
+          width: 360,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 28,
+                  horizontal: 24,
                   vertical: 28,
                 ),
-                child: Column(
-                  children: [
-                    Text(
-                      '确认清空全部商品？',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: k.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '当前清单中的 $count 件商品将被移除',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: k.ink2,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  '清空清单？',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: k.ink,
+                  ),
                 ),
               ),
               Container(
-                height: 54,
+                height: 52,
                 decoration: BoxDecoration(
                   border: Border(top: BorderSide(color: k.ruleHard)),
                 ),
@@ -423,7 +411,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                     Expanded(
                       child: KioskHardwareButton(
                         onTap: () => Navigator.pop(ctx, false),
-                        height: 54,
+                        height: 52,
                         borderRadius: 0,
                         invertOnPress: true,
                         customBorder: Border(
@@ -444,11 +432,11 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                     Expanded(
                       child: KioskBrandCta(
                         onTap: () => Navigator.pop(ctx, true),
-                        height: 54,
+                        height: 52,
                         borderRadius: 0,
                         child: const Center(
                           child: Text(
-                            '确认清空',
+                            '清空',
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w900,
@@ -476,10 +464,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     final price = _settingsService.getBagPrice();
     final bag = Product(
       barcode: _shoppingBagBarcode,
-      name: '环保购物袋',
+      name: '购物袋',
       price: price,
       lastUpdated: DateTime.now().millisecondsSinceEpoch,
-      size: '中号背心袋',
       type: '包装',
     );
     _addToCart(bag, playSound: true);
@@ -642,9 +629,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         if (mounted) {
           _showTicker(
             isError: true,
-            text: '未找到条码：$code',
-            sub: '请核对商品或点右侧「无条码商品」',
-            duration: const Duration(milliseconds: 3400),
+            text: '未找到 $code',
+            duration: const Duration(milliseconds: 3000),
           );
         }
       }
@@ -939,18 +925,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     required bool compact,
   }) {
     final empty = _cartList.isEmpty;
-    final storeEn = deriveStoreEnglishSubtitle(storeName);
 
     final (modeLabel, modeDot) = switch (scanMode) {
-      KioskScanMode.camera => ('摄像头扫码', k.brand),
-      KioskScanMode.manualOnly => ('触屏点选', k.warn),
-      _ => _hasExternalHid == true
-          ? ('扫码枪就绪', k.ok)
-          : (_hasExternalHid == false ? ('未检测到扫码枪', k.warn) : ('扫码枪监听中', k.ok)),
+      KioskScanMode.camera => ('摄像头', k.brand),
+      KioskScanMode.manualOnly => ('触屏', k.warn),
+      _ => _hasExternalHid == false ? ('未连扫码枪', k.warn) : ('扫码枪', k.ok),
     };
 
     return Container(
-      height: 58,
+      height: 54,
       decoration: BoxDecoration(
         color: k.bg,
         border: Border(bottom: BorderSide(color: k.ruleHard, width: 1)),
@@ -960,64 +943,40 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           Expanded(
             child: Row(
               children: [
-                const SizedBox(width: 22),
-                const KioskBrandLogo(size: 30),
+                const SizedBox(width: 20),
+                const KioskBrandLogo(size: 26),
                 const SizedBox(width: 12),
                 Flexible(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        storeName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: k.ink,
-                          height: 1.05,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        storeEn,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KioskTheme.mono(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
-                          color: k.ink3,
-                          letterSpacing: 2.0,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    storeName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: k.ink,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
-                Container(
-                  width: 1,
-                  height: 20,
-                  margin: const EdgeInsets.symmetric(horizontal: 14),
-                  color: k.line,
-                ),
-                // Secret 3-tap UNIT badge -> Admin PIN -> Settings
+                const SizedBox(width: 10),
+                // Secret 3-tap kioskId badge -> Admin PIN -> Settings
                 KioskHardwareButton(
                   onTap: _handleSecretAdminTap,
                   backgroundColor: k.panel,
                   borderColor: k.line,
                   borderRadius: KioskTheme.rSm,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
+                    horizontal: 8,
+                    vertical: 3,
                   ),
                   child: Text(
-                    'UNIT $kioskId',
+                    kioskId,
                     style: KioskTheme.mono(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: k.ink2,
-                      letterSpacing: 1.5,
+                      letterSpacing: 1.0,
                     ),
                   ),
                 ),
@@ -1026,41 +985,41 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
           ),
           if (!compact) ...[
+            Container(width: 1, height: 54, color: k.line),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(width: 8, height: 8, color: modeDot),
-                  const SizedBox(width: 8),
+                  Container(width: 7, height: 7, color: modeDot),
+                  const SizedBox(width: 7),
                   Text(
                     modeLabel,
                     style: TextStyle(
                       fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: k.ink,
+                      fontWeight: FontWeight.w600,
+                      color: k.ink2,
                     ),
                   ),
                 ],
               ),
             ),
-            Container(width: 1, height: 20, color: k.line),
+            Container(width: 1, height: 54, color: k.line),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
                 DateFormat('HH:mm').format(_now),
                 style: KioskTheme.mono(
-                  fontSize: 16,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                   color: k.ink,
                 ),
               ),
             ),
           ],
-          // Flush edge-anchored Clear Cart button
           KioskHardwareButton(
             onTap: empty ? null : _confirmClearCart,
-            height: 58,
+            height: 54,
             borderRadius: 0,
             invertOnPress: true,
             backgroundColor: empty ? k.panel : k.card,
@@ -1070,16 +1029,25 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 width: 1,
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 22),
-            child: Center(
-              child: Text(
-                '清空清单',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.delete_outline_rounded,
+                  size: 16,
                   color: empty ? k.disabledInk : k.ink,
                 ),
-              ),
+                const SizedBox(width: 6),
+                Text(
+                  '清空',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: empty ? k.disabledInk : k.ink,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1190,228 +1158,112 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     required String storeName,
     required String scanMode,
   }) {
-    final cornerTag = deriveStoreCornerTag(storeName);
-    final hintText = switch (scanMode) {
-      KioskScanMode.camera => '将商品条码对准右侧摄像头取景框，或在右侧点选无条码商品',
-      KioskScanMode.manualOnly => '请点击右侧「无条码商品」或「输入条码」自助选购',
-      _ => '将商品条码对准扫码口，或点击右侧「无条码商品」直接选购',
-    };
+    final title = scanMode == KioskScanMode.manualOnly ? '选择商品' : '扫码开始';
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                cornerTag,
-                style: KioskTheme.mono(
-                  fontSize: 10,
-                  color: k.micro,
-                  letterSpacing: 2.2,
-                ),
-              ),
-              Text(
-                'DAILY SUPPLY',
-                style: KioskTheme.mono(
-                  fontSize: 10,
-                  color: k.micro,
-                  letterSpacing: 2.2,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const BarcodeScanGraphic(width: 212, height: 126),
-                  const SizedBox(height: 22),
-                  Text(
-                    '请扫描商品条码',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.w900,
-                      color: k.ink,
-                      letterSpacing: -0.6,
-                      height: 1.15,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    hintText,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: k.ink2,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  const RhythmicFourDots(),
-                ],
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const BarcodeScanGraphic(width: 204, height: 118),
+            const SizedBox(height: 24),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w900,
+                color: k.ink,
+                letterSpacing: -0.6,
+                height: 1.15,
               ),
             ),
-          ),
-        ),
-        // Flush Architectural Step Bar (48dp)
-        Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          decoration: BoxDecoration(
-            color: k.panel,
-            border: Border(top: BorderSide(color: k.line)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Wrap(
-                  spacing: 22,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _stepChip(k, '01', '扫描商品'),
-                    _stepChip(k, '02', '核对清单'),
-                    _stepChip(k, '03', '扫码自动结账'),
-                  ],
+            const SizedBox(height: 20),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PaymentBrandBadge(
+                  isWechat: true,
+                  label: '微信',
+                  textColor: k.ink3,
                 ),
-              ),
-              const SizedBox(width: 12),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const PaymentBrandBadge(isWechat: true, label: '微信支付'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Text('/', style: TextStyle(color: k.lineStrong)),
-                  ),
-                  const PaymentBrandBadge(isWechat: false, label: '支付宝'),
-                ],
-              ),
-            ],
-          ),
+                const SizedBox(width: 18),
+                PaymentBrandBadge(
+                  isWechat: false,
+                  label: '支付宝',
+                  textColor: k.ink3,
+                ),
+              ],
+            ),
+          ],
         ),
-      ],
-    );
-  }
-
-  Widget _stepChip(KioskColors k, String numStr, String label) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          numStr,
-          style: KioskTheme.mono(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: k.brand,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: k.ink2,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
   Widget _buildCartLedger(KioskColors k) {
     return Column(
       children: [
-        // Crisp 42dp Table Header
+        // Crisp 38dp Table Header
         Container(
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 22),
           decoration: BoxDecoration(
             color: k.panel,
             border: Border(bottom: BorderSide(color: k.line)),
           ),
           child: Row(
             children: [
-              SizedBox(
-                width: 36,
-                child: Text(
-                  '#',
-                  style: KioskTheme.mono(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                  ),
-                ),
-              ),
               Expanded(
                 child: Text(
-                  '商品名称 / 规格',
+                  '商品',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                    letterSpacing: 0.5,
+                    color: k.ink3,
                   ),
                 ),
               ),
               SizedBox(
-                width: 78,
+                width: 76,
                 child: Text(
                   '单价',
                   textAlign: TextAlign.right,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 128,
-                child: Text(
-                  '数量',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: k.ink2,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 96,
-                child: Text(
-                  '小计',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: k.ink2,
+                    color: k.ink3,
                   ),
                 ),
               ),
               const SizedBox(width: 10),
               SizedBox(
-                width: 40,
+                width: 124,
                 child: Text(
-                  '移除',
+                  '数量',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: k.ink2,
+                    color: k.ink3,
                   ),
                 ),
               ),
+              SizedBox(
+                width: 92,
+                child: Text(
+                  '小计',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: k.ink3,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const SizedBox(width: 36),
             ],
           ),
         ),
@@ -1425,8 +1277,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               final item = _cartList[index];
               final p = item.product;
               final isLatest = p.barcode == _latestBarcode;
-              final rowNum =
-                  (_cartList.length - index).toString().padLeft(2, '0');
+              final spec = p.size?.trim() ?? '';
 
               return Dismissible(
                 key: ValueKey('cart_${p.barcode}'),
@@ -1443,7 +1294,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 80),
+                  constraints: const BoxConstraints(minHeight: 74),
                   color: isLatest ? k.brandTint : k.bg,
                   child: Stack(
                     children: [
@@ -1457,22 +1308,11 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                         ),
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
+                          horizontal: 22,
                           vertical: 12,
                         ),
                         child: Row(
                           children: [
-                            SizedBox(
-                              width: 36,
-                              child: Text(
-                                rowNum,
-                                style: KioskTheme.mono(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: isLatest ? k.brand : k.ink3,
-                                ),
-                              ),
-                            ),
                             Expanded(
                               child: Padding(
                                 padding: const EdgeInsets.only(right: 12),
@@ -1485,81 +1325,51 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 18,
+                                        fontSize: 17,
                                         fontWeight: FontWeight.w700,
                                         color: k.ink,
                                         height: 1.25,
                                       ),
                                     ),
-                                    const SizedBox(height: 3),
-                                    Row(
-                                      children: [
-                                        if (p.size != null &&
-                                            p.size!.trim().isNotEmpty) ...[
-                                          Text(
-                                            p.size!.trim(),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: k.ink2,
-                                            ),
-                                          ),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                            ),
-                                            child: Text(
-                                              '·',
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: k.ink3,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                        Flexible(
-                                          child: Text(
-                                            p.barcode.startsWith('NB-')
-                                                ? '无条码商品'
-                                                : p.barcode,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: KioskTheme.mono(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w500,
-                                              color: k.ink3,
-                                            ),
-                                          ),
+                                    if (spec.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        spec,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: k.ink3,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
                             ),
                             SizedBox(
-                              width: 78,
+                              width: 76,
                               child: Text(
                                 '¥${p.price.toStringAsFixed(2)}',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
-                                  fontSize: 15,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: k.ink2,
                                   fontFeatures: KioskTheme.tabular,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            // Sharp 38x38 Machined Steppers
+                            const SizedBox(width: 10),
                             SizedBox(
-                              width: 128,
+                              width: 124,
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   KioskHardwareButton(
                                     onTap: () => _removeFromCart(p.barcode),
-                                    width: 38,
-                                    height: 38,
+                                    width: 36,
+                                    height: 36,
                                     invertOnPress: true,
                                     child: Center(
                                       child: Text(
@@ -1574,12 +1384,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   SizedBox(
-                                    width: 40,
+                                    width: 36,
                                     child: Text(
                                       '${item.quantity}',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                        fontSize: 19,
+                                        fontSize: 18,
                                         fontWeight: FontWeight.w800,
                                         color: k.ink,
                                         fontFeatures: KioskTheme.tabular,
@@ -1591,8 +1401,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                                       p,
                                       showTicker: false,
                                     ),
-                                    width: 38,
-                                    height: 38,
+                                    width: 36,
+                                    height: 36,
                                     invertOnPress: true,
                                     child: Center(
                                       child: Text(
@@ -1610,12 +1420,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                               ),
                             ),
                             SizedBox(
-                              width: 96,
+                              width: 92,
                               child: Text(
                                 '¥${item.total.toStringAsFixed(2)}',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
-                                  fontSize: 19,
+                                  fontSize: 18,
                                   fontWeight: FontWeight.w800,
                                   color: isLatest ? k.brand : k.ink,
                                   fontFeatures: KioskTheme.tabular,
@@ -1624,7 +1434,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                             ),
                             const SizedBox(width: 10),
                             SizedBox(
-                              width: 40,
+                              width: 36,
                               child: Center(
                                 child: KioskHardwareButton(
                                   onTap: () => _removeLineFromCart(p.barcode),
@@ -1689,15 +1499,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  // Modular 2-column Sharp Machined Keys
+                  // Modular 2-column Sharp Machined Keys (Zero subtitles)
                   Row(
                     children: [
                       Expanded(
                         child: KioskHardwareButton(
                           onTap: _openNoBarcodePicker,
-                          height: 116,
+                          height: 108,
                           borderRadius: KioskTheme.rLg,
-                          padding: const EdgeInsets.all(13),
+                          padding: const EdgeInsets.all(14),
                           invertOnPress: true,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1747,32 +1557,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                                     ),
                                 ],
                               ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '无条码商品',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: k.ink,
-                                      height: 1.15,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '熟食 · 鲜果 · 饮品',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: k.ink3,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                '无条码',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: k.ink,
+                                ),
                               ),
                             ],
                           ),
@@ -1782,9 +1575,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                       Expanded(
                         child: KioskHardwareButton(
                           onTap: _openManualBarcodeDialog,
-                          height: 116,
+                          height: 108,
                           borderRadius: KioskTheme.rLg,
-                          padding: const EdgeInsets.all(13),
+                          padding: const EdgeInsets.all(14),
                           invertOnPress: true,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1806,32 +1599,15 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                                   color: k.ink,
                                 ),
                               ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '输入条码',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: k.ink,
-                                      height: 1.15,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '破损码 / 尾号查',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: k.ink3,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                '输条码',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: k.ink,
+                                ),
                               ),
                             ],
                           ),
@@ -1843,7 +1619,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 10),
                     KioskHardwareButton(
                       onTap: _addShoppingBag,
-                      height: 62,
+                      height: 58,
                       borderRadius: KioskTheme.rLg,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       invertOnPress: true,
@@ -1867,30 +1643,25 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
                               children: [
                                 Text(
-                                  '加购购物袋',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  '购物袋',
                                   style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
                                     color: k.ink,
-                                    height: 1.15,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
+                                const SizedBox(width: 8),
                                 Text(
-                                  '中号环保袋 · ¥${bagPrice.toStringAsFixed(2)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
+                                  '¥${bagPrice.toStringAsFixed(2)}',
+                                  style: KioskTheme.mono(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
                                     color: k.ink3,
-                                    fontFeatures: KioskTheme.tabular,
                                   ),
                                 ),
                               ],
@@ -1945,7 +1716,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
           ),
 
-          // Flush Anchored Architectural Checkout Block
+          // Flush Anchored Architectural Checkout Block (Zero secondary labels)
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -1961,38 +1732,29 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'TOTAL DUE',
-                            style: KioskTheme.mono(
-                              fontSize: 10,
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: RichText(
+                          text: TextSpan(
+                            style: TextStyle(
+                              fontSize: 15,
                               fontWeight: FontWeight.w700,
-                              color: k.ink3,
-                              letterSpacing: 1.8,
+                              color: k.ink2,
+                              fontFeatures: KioskTheme.tabular,
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          RichText(
-                            text: TextSpan(
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: k.ink2,
-                                fontFeatures: KioskTheme.tabular,
-                              ),
-                              children: [
-                                const TextSpan(text: '共 '),
-                                TextSpan(
-                                  text: '$_totalItems',
-                                  style: TextStyle(color: k.ink),
+                            children: [
+                              TextSpan(
+                                text: '$_totalItems',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: k.ink,
                                 ),
-                                const TextSpan(text: ' 件商品'),
-                              ],
-                            ),
+                              ),
+                              const TextSpan(text: ' 件'),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                       SplitPriceText(
                         amount: _totalAmount,
@@ -2007,38 +1769,21 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 14),
                 KioskBrandCta(
                   onTap: empty ? null : _processPayment,
-                  height: 72,
+                  height: 64,
                   borderRadius: KioskTheme.rLg,
                   padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: Row(
+                  child: const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            '去结算',
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.2,
-                              height: 1.0,
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            empty ? '请先添加商品' : '支持微信 / 支付宝扫码',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: (empty ? k.disabledInk : k.brandInk)
-                                  .withValues(alpha: 0.85),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        '去结算',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.0,
+                        ),
                       ),
-                      const Icon(Icons.arrow_forward_rounded, size: 26),
+                      Icon(Icons.arrow_forward_rounded, size: 24),
                     ],
                   ),
                 ),
@@ -2073,7 +1818,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   height: 44,
                   child: Center(
                     child: Text(
-                      '无条码商品',
+                      '无条码',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: k.ink,
@@ -2089,7 +1834,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   height: 44,
                   child: Center(
                     child: Text(
-                      '输入条码',
+                      '输条码',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: k.ink,

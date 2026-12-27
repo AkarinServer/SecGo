@@ -4,6 +4,64 @@ import 'package:material_ui/material_ui.dart';
 /// Shared pure-Dart UI component primitives used across BOTH Manager Web Console
 /// (Flutter Web WASM) and Manager Native App (Android / iOS / macOS / Windows / Linux).
 
+/// Unified 3-Block Modular SecGo Brand Mark (matches Kiosk, Web Favicon & GitHub Logos).
+class SecGoLogoMark extends StatelessWidget {
+  final double size;
+  final bool? forceDark;
+
+  const SecGoLogoMark({
+    super.key,
+    this.size = 24,
+    this.forceDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = forceDark ?? ManagerPalette.of(context).isDark;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _SecGoLogoPainter(dark: dark)),
+    );
+  }
+}
+
+class _SecGoLogoPainter extends CustomPainter {
+  final bool dark;
+
+  const _SecGoLogoPainter({required this.dark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 100.0;
+    final r = Radius.circular(8.0 * s);
+
+    final c1 = dark ? const Color(0xFFFAFAFA) : const Color(0xFF161618);
+    final c2 = dark ? const Color(0xFFD4D4D8) : const Color(0xFF2A2B30);
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(6 * s, 6 * s, 40 * s, 88 * s), r),
+      Paint()..color = c1,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(54 * s, 6 * s, 40 * s, 40 * s), r),
+      Paint()..color = c2,
+    );
+    final orangeRect = Rect.fromLTWH(54 * s, 54 * s, 40 * s, 40 * s);
+    final orangePaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFFF822E), Color(0xFFE5580C)],
+      ).createShader(orangeRect);
+    canvas.drawRRect(RRect.fromRectAndRadius(orangeRect, r), orangePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SecGoLogoPainter oldDelegate) =>
+      oldDelegate.dark != dark;
+}
+
 class ManagerBrandMark extends StatelessWidget {
   final String title;
   final String? badge;
@@ -13,7 +71,7 @@ class ManagerBrandMark extends StatelessWidget {
     super.key,
     this.title = 'SecGo',
     this.badge,
-    this.iconSize = 30,
+    this.iconSize = 24,
   });
 
   @override
@@ -22,44 +80,31 @@ class ManagerBrandMark extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: iconSize,
-          height: iconSize,
-          decoration: BoxDecoration(
-            color: p.brand,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            Icons.storefront_rounded,
-            color: Colors.white,
-            size: iconSize * 0.6,
-          ),
-        ),
-        const SizedBox(width: 10),
+        SecGoLogoMark(size: iconSize),
+        const SizedBox(width: 9),
         Text(
           title,
           style: TextStyle(
             color: p.ink,
-            fontSize: 16.5,
+            fontSize: 16,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.3,
           ),
         ),
         if (badge != null && badge!.isNotEmpty) ...[
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
               color: p.brandTint,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(4),
               border: Border.all(color: p.brandBorder),
             ),
             child: Text(
               badge!,
               style: TextStyle(
                 color: p.brand,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -92,32 +137,31 @@ class ManagerStatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = backgroundColor ?? color.withValues(alpha: 0.12);
     final child = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (showDot) ...[
             Container(
-              width: 7,
-              height: 7,
+              width: 6.5,
+              height: 6.5,
               decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 6),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 13, color: color),
             const SizedBox(width: 5),
+          ] else if (icon != null) ...[
+            Icon(icon, size: 12, color: color),
+            const SizedBox(width: 4),
           ],
           Text(
             label,
             style: TextStyle(
               color: color,
               fontSize: 11.5,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               height: 1.1,
             ),
           ),
@@ -138,79 +182,71 @@ class ManagerKpiTile extends StatelessWidget {
   final String label;
   final String value;
   final Color accent;
-  final IconData icon;
-  final String? sublabel;
+  final IconData? icon;
+  final bool accentValue;
 
   const ManagerKpiTile({
     super.key,
     required this.label,
     required this.value,
     required this.accent,
-    required this.icon,
-    this.sublabel,
+    this.icon,
+    this.accentValue = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ManagerPalette.of(context);
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: BoxDecoration(
         color: p.card,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: p.line),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: p.isDark ? 0.18 : 0.11),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: Icon(icon, size: 20, color: accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
+          Row(
+            children: [
+              Expanded(
+                child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: p.ink2,
+                    color: p.ink3,
                     fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.ink,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+              ),
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
                 ),
-                if (sublabel != null && sublabel!.isNotEmpty) ...[
-                  const SizedBox(height: 1),
-                  Text(
-                    sublabel!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.ink3, fontSize: 11),
-                  ),
-                ],
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                color: accentValue ? accent : p.ink,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+                height: 1.1,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],
@@ -229,7 +265,7 @@ class ManagerSurfaceCard extends StatelessWidget {
   const ManagerSurfaceCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(16),
+    this.padding = const EdgeInsets.all(15),
     this.borderColor,
     this.borderWidth = 1,
     this.onTap,
@@ -238,7 +274,7 @@ class ManagerSurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ManagerPalette.of(context);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(8);
     final inner = Padding(padding: padding, child: child);
     return Material(
       color: p.card,
@@ -284,7 +320,7 @@ class ManagerSectionHeader extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: p.ink,
-                        fontSize: 15.5,
+                        fontSize: 14,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.2,
                       ),
@@ -293,17 +329,18 @@ class ManagerSectionHeader extends StatelessWidget {
                   if (countLabel != null && countLabel!.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                       decoration: BoxDecoration(
                         color: p.subtle,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         countLabel!,
                         style: TextStyle(
                           color: p.ink2,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: 'monospace',
                         ),
                       ),
                     ),
@@ -314,7 +351,7 @@ class ManagerSectionHeader extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   subtitle!,
-                  style: TextStyle(color: p.ink2, fontSize: 12),
+                  style: TextStyle(color: p.ink3, fontSize: 12),
                 ),
               ],
             ],
@@ -349,44 +386,35 @@ class ManagerEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ManagerPalette.of(context);
     return ManagerSurfaceCard(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: p.subtle,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              alignment: Alignment.center,
-              child: Icon(icon, size: 24, color: p.ink2),
-            ),
-            const SizedBox(height: 12),
+            Icon(icon, size: 30, color: p.ink3),
+            const SizedBox(height: 10),
             Text(
               title,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: p.ink,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
+                color: p.ink2,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
               ),
             ),
             if (subtitle != null && subtitle!.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 380),
                 child: Text(
                   subtitle!,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: p.ink2, fontSize: 12.5, height: 1.5),
+                  style: TextStyle(color: p.ink3, fontSize: 12, height: 1.45),
                 ),
               ),
             ],
             if (action != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               action!,
             ],
           ],
@@ -406,13 +434,13 @@ class ManagerThemeToggleButton extends StatelessWidget {
       builder: (context, _) {
         final mode = ManagerThemeController.instance.themeMode;
         final (icon, tooltip) = switch (mode) {
-          ThemeMode.light => (Icons.light_mode_outlined, '浅色模式（点击切换深色）'),
-          ThemeMode.dark => (Icons.dark_mode_outlined, '深色模式（点击跟随系统）'),
-          ThemeMode.system => (Icons.brightness_auto_outlined, '跟随系统（点击切换浅色）'),
+          ThemeMode.light => (Icons.light_mode_outlined, '浅色'),
+          ThemeMode.dark => (Icons.dark_mode_outlined, '深色'),
+          ThemeMode.system => (Icons.brightness_auto_outlined, '自动'),
         };
         return IconButton(
           tooltip: tooltip,
-          icon: Icon(icon),
+          icon: Icon(icon, size: 20),
           onPressed: () => ManagerThemeController.instance.cycleMode(),
         );
       },
@@ -420,10 +448,11 @@ class ManagerThemeToggleButton extends StatelessWidget {
   }
 }
 
+/// Minimalist architectural action tile: icon + concise title only (no redundant subtitles).
 class ManagerActionTile extends StatelessWidget {
   final IconData icon;
   final String label;
-  final String subtitle;
+  final String? subtitle;
   final Color? accent;
   final String? badge;
   final VoidCallback? onTap;
@@ -432,7 +461,7 @@ class ManagerActionTile extends StatelessWidget {
     super.key,
     required this.icon,
     required this.label,
-    required this.subtitle,
+    this.subtitle,
     this.accent,
     this.badge,
     this.onTap,
@@ -447,31 +476,20 @@ class ManagerActionTile extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       onTap: onTap,
       child: Opacity(
-        opacity: enabled ? 1.0 : 0.45,
+        opacity: enabled ? 1.0 : 0.42,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(
               children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: tint.withValues(alpha: p.isDark ? 0.18 : 0.11),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(icon, size: 20, color: tint),
-                ),
+                Icon(icon, size: 21, color: tint),
                 const Spacer(),
                 if (badge != null && badge!.isNotEmpty)
-                  ManagerStatusPill(label: badge!, color: tint)
-                else if (enabled)
-                  Icon(Icons.arrow_forward_ios_rounded, size: 13, color: p.ink3),
+                  ManagerStatusPill(label: badge!, color: tint),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -482,16 +500,18 @@ class ManagerActionTile extends StatelessWidget {
                   style: TextStyle(
                     color: p.ink,
                     fontWeight: FontWeight.w700,
-                    fontSize: 14,
+                    fontSize: 14.5,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.ink2, fontSize: 11.5),
-                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.ink3, fontSize: 11.5),
+                  ),
+                ],
               ],
             ),
           ],

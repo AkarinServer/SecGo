@@ -1914,11 +1914,11 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
     final p = ManagerPalette.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 900;
     const destinations = [
-      (icon: Icons.devices_outlined, activeIcon: Icons.devices, label: '终端与远控'),
-      (icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2, label: '商品库'),
-      (icon: Icons.receipt_long_outlined, activeIcon: Icons.receipt_long, label: '订单营收'),
-      (icon: Icons.tune_outlined, activeIcon: Icons.tune, label: '配置与收款码'),
-      (icon: Icons.backup_outlined, activeIcon: Icons.backup, label: '备份与时光机'),
+      (icon: Icons.devices_outlined, activeIcon: Icons.devices, label: '终端'),
+      (icon: Icons.inventory_2_outlined, activeIcon: Icons.inventory_2, label: '商品'),
+      (icon: Icons.receipt_long_outlined, activeIcon: Icons.receipt_long, label: '订单'),
+      (icon: Icons.tune_outlined, activeIcon: Icons.tune, label: '配置'),
+      (icon: Icons.history_rounded, activeIcon: Icons.history_rounded, label: '时光机'),
     ];
 
     final body = Center(
@@ -1930,29 +1930,24 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: isWide ? 20 : 12,
+        titleSpacing: isWide ? 18 : 12,
         title: Row(
           children: [
-            ManagerBrandMark(
-              title: 'SecGo',
-              badge: isWide ? 'Cloud' : null,
-            ),
+            const ManagerBrandMark(title: 'SecGo'),
             const SizedBox(width: 10),
             InkWell(
               onTap: _showSwitchStoreDialog,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(6),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
-                  color: p.subtle,
-                  borderRadius: BorderRadius.circular(8),
+                  color: p.panel,
+                  borderRadius: BorderRadius.circular(6),
                   border: Border.all(color: p.line),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.store_mall_directory_outlined, size: 15, color: p.ink2),
-                    const SizedBox(width: 5),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 120),
                       child: Text(
@@ -1966,7 +1961,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: p.ink3),
+                    Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.ink3),
                   ],
                 ),
               ),
@@ -1975,35 +1970,35 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
         ),
         actions: [
           ManagerStatusPill(
-            label: _wsConnected ? 'WS 实时' : 'WS 离线',
+            label: _wsConnected ? 'WS' : '离线',
             color: _wsConnected ? p.ok : p.warn,
             backgroundColor: _wsConnected ? p.okTint : p.warnTint,
             showDot: true,
             onTap: () {
               _wsReconnectAttempts = 0;
               unawaited(_connectWebSocket());
-              _toast('正在重新建立实时连接...');
+              _toast('重连中...');
             },
           ),
           const SizedBox(width: 4),
           const ManagerThemeToggleButton(),
           IconButton(
-            tooltip: '安全与权限（白名单 / 活跃会话）',
-            icon: const Icon(Icons.admin_panel_settings_outlined),
+            tooltip: '权限与会话',
+            icon: const Icon(Icons.shield_outlined, size: 20),
             onPressed: _showSecurityDialog,
           ),
           IconButton(
-            tooltip: '刷新数据',
-            icon: const Icon(Icons.refresh_rounded),
+            tooltip: '刷新',
+            icon: const Icon(Icons.refresh_rounded, size: 20),
             onPressed: () => _refreshAll(),
           ),
           IconButton(
-            tooltip: '退出云端登录',
-            icon: const Icon(Icons.logout_rounded),
+            tooltip: '退出',
+            icon: const Icon(Icons.logout_rounded, size: 20),
             onPressed: () async {
               final ok = await _confirmAction(
-                title: '退出云端登录',
-                message: '确认退出当前账号（${_auth.session?.subject ?? ''}）？',
+                title: '退出登录',
+                message: _auth.session?.subject ?? '',
                 confirmLabel: '退出',
               );
               if (ok) await _auth.signOut();
@@ -2018,7 +2013,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                 NavigationRail(
                   selectedIndex: _tabIndex,
                   labelType: NavigationRailLabelType.all,
-                  minWidth: 88,
+                  minWidth: 78,
                   onDestinationSelected: (i) => setState(() => _tabIndex = i),
                   destinations: [
                     for (final d in destinations)
@@ -2062,7 +2057,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
       appBar: widget.isRootWebMode
           ? null
           : AppBar(
-              title: const ManagerBrandMark(title: 'SecGo', badge: 'Cloud'),
+              title: const ManagerBrandMark(title: 'SecGo'),
               actions: const [ManagerThemeToggleButton()],
             ),
       body: Stack(
@@ -2077,80 +2072,50 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
+                constraints: const BoxConstraints(maxWidth: 340),
                 child: ManagerSurfaceCard(
-                  padding: const EdgeInsets.all(28),
+                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Center(
-                        child: ManagerBrandMark(
-                          title: 'SecGo',
-                          badge: 'Cloud',
-                          iconSize: 40,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
+                      const Center(child: SecGoLogoMark(size: 44)),
+                      const SizedBox(height: 12),
                       Text(
-                        '门店自助收银云端控制台',
+                        'SecGo',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: p.ink,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '使用已授权的管理员账号登录，管理多门店终端、商品库存与实时营收。',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: p.ink2, fontSize: 12.5, height: 1.5),
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          ManagerStatusPill(
-                            label: '零配置入网',
-                            color: p.brand,
-                            backgroundColor: p.brandTint,
-                          ),
-                          ManagerStatusPill(
-                            label: 'WS 实时远控',
-                            color: p.ok,
-                            backgroundColor: p.okTint,
-                          ),
-                          ManagerStatusPill(
-                            label: '30天时光机',
-                            color: p.info,
-                            backgroundColor: p.infoTint,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 26),
                       FilledButton.icon(
-                        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.ink,
+                          foregroundColor: p.card,
+                          minimumSize: const Size.fromHeight(44),
+                        ),
                         onPressed: _signingIn ? null : () => _signInWithProvider('google'),
-                        icon: const Icon(Icons.g_mobiledata, size: 26),
-                        label: const Text('使用 Google 账号登录'),
+                        icon: const Icon(Icons.g_mobiledata, size: 24),
+                        label: const Text('Google'),
                       ),
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                         onPressed: _signingIn ? null : () => _signInWithProvider('microsoft'),
-                        icon: const Icon(Icons.window_rounded, size: 19),
-                        label: const Text('使用 Microsoft 账号登录'),
+                        icon: const Icon(Icons.window_rounded, size: 17),
+                        label: const Text('Microsoft'),
                       ),
                       if (_signingIn) ...[
                         const SizedBox(height: 18),
                         const Center(
                           child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2.2),
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         ),
                       ],
@@ -2216,38 +2181,34 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
               label: '在线终端',
               value: '$onlineCount / ${_devices.length}',
               accent: p.ok,
-              icon: Icons.devices_rounded,
             ),
             ManagerKpiTile(
-              label: 'WS 实时通道',
-              value: '$wsCount 台',
+              label: '实时通道',
+              value: '$wsCount',
               accent: p.brand,
-              icon: Icons.bolt_rounded,
             ),
             ManagerKpiTile(
-              label: '在售商品',
-              value: '${_products.length} 件',
+              label: '商品',
+              value: '${_products.length}',
               accent: p.info,
-              icon: Icons.inventory_2_outlined,
             ),
             ManagerKpiTile(
-              label: '当前汇总实收',
+              label: '今日实收',
               value: NumberFormat.currency(symbol: '¥').format(_orderSummary.totalRevenue),
               accent: p.ok,
-              icon: Icons.payments_outlined,
+              accentValue: true,
             ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         ManagerSectionHeader(
-          title: '门店终端',
+          title: '终端',
           countLabel: '${_devices.length}',
-          subtitle: '收银机联网开机即自动入网，点击卡片切换远控与配置目标',
           actions: [
             OutlinedButton.icon(
               onPressed: _showPairDeviceDialog,
-              icon: const Icon(Icons.add_link, size: 17),
-              label: const Text('手动配对'),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('配对'),
             ),
           ],
         ),
@@ -2255,8 +2216,7 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
         if (_devices.isEmpty)
           const ManagerEmptyState(
             icon: Icons.point_of_sale_outlined,
-            title: '当前门店暂无已上线终端',
-            subtitle: '收银机联网启动后将自动零配置接入云端并实时出现在此处。',
+            title: '暂无终端',
           )
         else
           Wrap(
@@ -2374,157 +2334,195 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
             }).toList(),
           ),
         if (selectedDevice != null) ...[
-          const SizedBox(height: 20),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '远程运维控制 · ${selectedDevice.label.isEmpty ? selectedDevice.deviceId : selectedDevice.label}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: () => _sendRemoteCommand(
-                          'reboot',
-                          confirmMessage: '确认安全重启终端？（有顾客结账时自动进入延迟队列，结账完成后自动重启）',
-                        ),
-                        icon: const Icon(Icons.restart_alt),
-                        label: const Text('安全重启'),
+          const SizedBox(height: 18),
+          ManagerSurfaceCard(
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '远控',
+                      style: TextStyle(
+                        color: p.ink,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand(
-                          'reboot',
-                          forceImmediate: true,
-                          confirmMessage: '警告：强制立即重启将中断当前结账，确认继续？',
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      selectedDevice.label.isEmpty
+                          ? selectedDevice.deviceId
+                          : selectedDevice.label,
+                      style: TextStyle(
+                        color: p.brand,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand(
+                        'reboot',
+                        confirmMessage: '安全重启（结账时自动延后）？',
+                      ),
+                      child: const Text('重启'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand(
+                        'reboot',
+                        forceImmediate: true,
+                        confirmMessage: '立即强制重启（会中断当前结账）？',
+                        destructive: true,
+                      ),
+                      style: OutlinedButton.styleFrom(foregroundColor: p.err),
+                      child: const Text('强制重启'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('ota_check'),
+                      child: const Text('查更新'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand(
+                        'ota_system_confirm',
+                        confirmMessage: '安装系统 ROM OTA 并重启？',
+                      ),
+                      child: const Text('安装 ROM'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('ota_system_cancel'),
+                      child: const Text('取消 ROM'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _showOtaConfigDialog(selectedDevice),
+                      child: const Text('OTA 策略'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('backup_now'),
+                      child: const Text('备份'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _showUpdatePinDialog(selectedDevice),
+                      child: const Text('改 PIN'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('relaunch_kiosk'),
+                      child: const Text('拉起终端'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand(
+                        'pause_watchdog',
+                        payload: {'durationMs': 15 * 60 * 1000},
+                      ),
+                      child: const Text('暂停守护'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('resume_watchdog'),
+                      child: const Text('恢复守护'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('sync_products'),
+                      child: const Text('同步商品'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _sendRemoteCommand('sync_qrs'),
+                      child: const Text('同步收款码'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        final ok = await _confirmAction(
+                          title: '吊销终端',
+                          message: selectedDevice.label.isEmpty
+                              ? selectedDevice.deviceId
+                              : selectedDevice.label,
+                          confirmLabel: '吊销',
                           destructive: true,
-                        ),
-                        icon: const Icon(Icons.power_settings_new, color: Colors.red),
-                        label: const Text('强制重启'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _sendRemoteCommand('ota_check'),
-                        icon: const Icon(Icons.system_update),
-                        label: const Text('检查 OTA'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand(
-                          'ota_system_confirm',
-                          confirmMessage: '确认安装已暂存的系统 ROM OTA 并重启？',
-                        ),
-                        icon: const Icon(Icons.upgrade),
-                        label: const Text('确认系统 OTA'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand('ota_system_cancel'),
-                        icon: const Icon(Icons.cancel_outlined),
-                        label: const Text('取消系统 OTA'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _showOtaConfigDialog(selectedDevice),
-                        icon: const Icon(Icons.settings_applications_outlined),
-                        label: const Text('OTA 与运维策略'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _sendRemoteCommand('backup_now'),
-                        icon: const Icon(Icons.cloud_upload_outlined),
-                        label: const Text('立即云端备份'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _showUpdatePinDialog(selectedDevice),
-                        icon: const Icon(Icons.pin_outlined),
-                        label: const Text('远程修改 PIN'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand('relaunch_kiosk'),
-                        icon: const Icon(Icons.open_in_new),
-                        label: const Text('拉起 Kiosk'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand(
-                          'pause_watchdog',
-                          payload: {'durationMs': 15 * 60 * 1000},
-                        ),
-                        icon: const Icon(Icons.pause_circle_outline),
-                        label: const Text('暂停看门狗 15m'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand('resume_watchdog'),
-                        icon: const Icon(Icons.play_circle_outline),
-                        label: const Text('恢复看门狗'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand('sync_products'),
-                        icon: const Icon(Icons.sync),
-                        label: const Text('强制同步商品'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _sendRemoteCommand('sync_qrs'),
-                        icon: const Icon(Icons.qr_code),
-                        label: const Text('强制拉取收款码'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () async {
-                          final ok = await _confirmAction(
-                            title: '吊销终端凭据',
-                            message:
-                                '确认吊销终端「${selectedDevice.label.isEmpty ? selectedDevice.deviceId : selectedDevice.label}」？该终端将立即断开云端连接。',
-                            confirmLabel: '确认吊销',
-                            destructive: true,
-                          );
-                          if (!ok) return;
-                          try {
-                            await _api.revokeDevice(selectedDevice.deviceId);
-                            _toast('已吊销终端凭据并断开连接');
-                            await _refreshDevicesOnly();
-                          } catch (e) {
-                            _toast('吊销失败：$e');
-                          }
-                        },
-                        icon: const Icon(Icons.link_off, color: Colors.red),
-                        label: const Text('吊销设备', style: TextStyle(color: Colors.red)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                        );
+                        if (!ok) return;
+                        try {
+                          await _api.revokeDevice(selectedDevice.deviceId);
+                          _toast('已吊销');
+                          await _refreshDevicesOnly();
+                        } catch (e) {
+                          _toast('吊销失败：$e');
+                        }
+                      },
+                      style: TextButton.styleFrom(foregroundColor: p.err),
+                      child: const Text('吊销'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 16),
-          Text('最近远控指令 (${_commands.length})', style: Theme.of(context).textTheme.titleMedium),
+          ManagerSectionHeader(
+            title: '指令记录',
+            countLabel: '${_commands.length}',
+          ),
           const SizedBox(height: 8),
-          ..._commands.take(15).map((c) {
-            final (color, label) = switch (c.status) {
-              'succeeded' => (Colors.green, '已成功'),
-              'failed' => (Colors.red, '失败'),
-              'expired' => (Colors.red, '已过期'),
-              'running' => (Colors.blue, '执行中'),
-              'deferred' => (Colors.deepOrange, '已延后(等待空闲)'),
-              _ => (Colors.orange, '待执行'),
-            };
-            return Card(
-              child: ListTile(
-                leading: Icon(Icons.terminal, color: color),
-                title: Row(
-                  children: [
-                    Text(c.type, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
-                    _tinyBadge(label, color),
+          if (_commands.isEmpty)
+            const ManagerEmptyState(icon: Icons.terminal, title: '暂无记录')
+          else
+            ManagerSurfaceCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (var i = 0; i < min(15, _commands.length); i++) ...[
+                    if (i > 0) Divider(height: 1, color: p.line),
+                    Builder(
+                      builder: (_) {
+                        final c = _commands[i];
+                        final (color, label) = switch (c.status) {
+                          'succeeded' => (p.ok, '完成'),
+                          'failed' => (p.err, '失败'),
+                          'expired' => (p.err, '过期'),
+                          'running' => (p.info, '执行中'),
+                          'deferred' => (p.warn, '延后'),
+                          _ => (p.brand, '待执行'),
+                        };
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  c.type,
+                                  style: TextStyle(
+                                    color: p.ink,
+                                    fontFamily: 'monospace',
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              _tinyBadge(label, color),
+                              const SizedBox(width: 12),
+                              Text(
+                                dtFmt.format(DateTime.fromMillisecondsSinceEpoch(c.createdAt)),
+                                style: TextStyle(
+                                  color: p.ink3,
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   ],
-                ),
-                subtitle: Text(
-                  'ID: ${c.id} · ${dtFmt.format(DateTime.fromMillisecondsSinceEpoch(c.createdAt))}'
-                  '${c.result != null ? '\n结果: ${jsonEncode(c.result)}' : ''}',
-                ),
+                ],
               ),
-            );
-          }),
+            ),
         ],
       ],
     );
@@ -2583,63 +2581,60 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
-                width: 300,
+                width: 240,
                 child: TextField(
                   decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: '搜索条码 / 名称 / 拼音 / 品牌...',
-                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.search, size: 18),
+                    hintText: '搜索名称 / 条码',
                     isDense: true,
                   ),
                   onChanged: (v) => setState(() => _productSearch = v),
                 ),
               ),
               PopupMenuButton<_CloudProductSort>(
-                tooltip: '排序方式',
+                tooltip: '排序',
                 initialValue: _productSort,
                 onSelected: (s) => setState(() => _productSort = s),
                 itemBuilder: (_) => const [
-                  PopupMenuItem(value: _CloudProductSort.recent, child: Text('按最近更新')),
-                  PopupMenuItem(value: _CloudProductSort.name, child: Text('按商品名称')),
-                  PopupMenuItem(value: _CloudProductSort.priceAsc, child: Text('售价从低到高')),
-                  PopupMenuItem(value: _CloudProductSort.priceDesc, child: Text('售价从高到低')),
-                  PopupMenuItem(value: _CloudProductSort.lowStock, child: Text('低库存优先')),
+                  PopupMenuItem(value: _CloudProductSort.recent, child: Text('最近更新')),
+                  PopupMenuItem(value: _CloudProductSort.name, child: Text('名称')),
+                  PopupMenuItem(value: _CloudProductSort.priceAsc, child: Text('低价优先')),
+                  PopupMenuItem(value: _CloudProductSort.priceDesc, child: Text('高价优先')),
+                  PopupMenuItem(value: _CloudProductSort.lowStock, child: Text('低库存')),
                 ],
                 child: const Chip(
-                  avatar: Icon(Icons.sort, size: 16),
+                  avatar: Icon(Icons.sort, size: 15),
                   label: Text('排序'),
                 ),
               ),
-              OutlinedButton.icon(
+              OutlinedButton(
                 onPressed: _importProductsCsv,
-                icon: const Icon(Icons.upload_file_outlined, size: 18),
-                label: const Text('导入 CSV'),
+                child: const Text('导入'),
               ),
-              OutlinedButton.icon(
+              OutlinedButton(
                 onPressed: () => _exportProductsCsv(filtered),
-                icon: const Icon(Icons.download_outlined, size: 18),
-                label: const Text('导出 CSV'),
+                child: const Text('导出'),
               ),
               FilledButton.icon(
                 onPressed: () => _showProductEditor(),
-                icon: const Icon(Icons.add),
-                label: const Text('新增商品'),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('新增'),
               ),
             ],
           ),
         ),
         SizedBox(
-          height: 44,
+          height: 40,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             children: [
               Padding(
                 padding: const EdgeInsets.only(right: 6),
@@ -2677,71 +2672,111 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 8),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(child: Text('暂无符合条件的商品'))
-              : ListView.builder(
-                  itemCount: filtered.length,
-                  itemBuilder: (ctx, idx) {
-                    final p = filtered[idx];
-                    final lowStock = p.stock != null && p.stock! <= 5;
-                    final meta = [
-                      p.barcode,
-                      if (p.type != null && p.type!.trim().isNotEmpty) p.type!.trim(),
-                      if (p.brand != null && p.brand!.trim().isNotEmpty) p.brand!.trim(),
-                      if (p.size != null && p.size!.trim().isNotEmpty) p.size!.trim(),
-                      if (p.costPrice != null) '进价 ¥${p.costPrice!.toStringAsFixed(2)}',
-                    ];
-                    return ListTile(
-                      title: Text(p.name),
-                      subtitle: Row(
-                        children: [
-                          Expanded(
-                            child: Text(meta.join(' · '), overflow: TextOverflow.ellipsis),
+              ? const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: ManagerEmptyState(
+                    icon: Icons.inventory_2_outlined,
+                    title: '暂无商品',
+                  ),
+                )
+              : Builder(
+                  builder: (context) {
+                    final pal = ManagerPalette.of(context);
+                    return ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (ctx, idx) {
+                        final p = filtered[idx];
+                        final lowStock = p.stock != null && p.stock! <= 5;
+                        final meta = [
+                          p.barcode,
+                          if (p.type != null && p.type!.trim().isNotEmpty) p.type!.trim(),
+                          if (p.size != null && p.size!.trim().isNotEmpty) p.size!.trim(),
+                          if (p.costPrice != null) '进 ¥${p.costPrice!.toStringAsFixed(2)}',
+                        ];
+                        return ManagerSurfaceCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: pal.ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      meta.join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: pal.ink3,
+                                        fontSize: 11.5,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (p.stock != null) ...[
+                                const SizedBox(width: 8),
+                                _tinyBadge(
+                                  '${p.stock}',
+                                  lowStock ? pal.warn : pal.ink2,
+                                ),
+                              ],
+                              const SizedBox(width: 12),
+                              Text(
+                                '¥${p.price.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  color: pal.ink,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                tooltip: '编辑',
+                                icon: Icon(Icons.edit_outlined, size: 18, color: pal.ink2),
+                                onPressed: () => _showProductEditor(existing: p),
+                              ),
+                              IconButton(
+                                tooltip: '删除',
+                                icon: Icon(Icons.delete_outline, size: 18, color: pal.err),
+                                onPressed: () async {
+                                  final ok = await _confirmAction(
+                                    title: '删除商品',
+                                    message: '${p.name} (${p.barcode})',
+                                    confirmLabel: '删除',
+                                    destructive: true,
+                                  );
+                                  if (!ok) return;
+                                  try {
+                                    await _api.deleteProduct(p.barcode);
+                                    _toast('已删除 ${p.name}');
+                                    await _refreshProductsOnly();
+                                  } catch (e) {
+                                    _toast('删除失败：$e');
+                                  }
+                                },
+                              ),
+                            ],
                           ),
-                          if (p.stock != null) ...[
-                            const SizedBox(width: 6),
-                            _tinyBadge(
-                              '库存 ${p.stock}',
-                              lowStock ? Colors.orange : Colors.teal,
-                            ),
-                          ],
-                        ],
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '¥${p.price.toStringAsFixed(2)}',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                          IconButton(
-                            tooltip: '编辑商品',
-                            icon: const Icon(Icons.edit_outlined),
-                            onPressed: () => _showProductEditor(existing: p),
-                          ),
-                          IconButton(
-                            tooltip: '删除商品',
-                            icon: const Icon(Icons.delete_outline, color: Colors.red),
-                            onPressed: () async {
-                              final ok = await _confirmAction(
-                                title: '确认删除商品',
-                                message: '确认软删除「${p.name} (${p.barcode})」？所有门店终端将同步下架该商品。',
-                                confirmLabel: '确认删除',
-                                destructive: true,
-                              );
-                              if (!ok) return;
-                              try {
-                                await _api.deleteProduct(p.barcode);
-                                _toast('已软删除 ${p.name}');
-                                await _refreshProductsOnly();
-                              } catch (e) {
-                                _toast('删除失败：$e');
-                              }
-                            },
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -2864,87 +2899,164 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                 unawaited(_refreshOrdersOnly());
               },
             ),
-            OutlinedButton.icon(
+            OutlinedButton(
               onPressed: () => _exportOrdersCsv(displayedOrders),
-              icon: const Icon(Icons.download_outlined, size: 18),
-              label: const Text('导出 CSV'),
+              child: const Text('导出'),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {
             final p = ManagerPalette.of(context);
-            final cols = constraints.maxWidth >= 900
-                ? (hasCostData ? 3 : 5)
-                : (constraints.maxWidth >= 560 ? 3 : 2);
-            return GridView.count(
-              crossAxisCount: cols,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: constraints.maxWidth >= 700 ? 2.4 : 1.9,
+            final avgOrder = _orderSummary.paidCount > 0
+                ? _orderSummary.totalRevenue / _orderSummary.paidCount
+                : 0.0;
+            final cols = constraints.maxWidth >= 760 ? 4 : 2;
+            final channelSum = _orderSummary.wechatRevenue +
+                _orderSummary.alipayRevenue +
+                _orderSummary.manualRevenue;
+            final wxPct = channelSum > 0
+                ? (_orderSummary.wechatRevenue / channelSum * 100).round()
+                : 0;
+            final aliPct = channelSum > 0
+                ? (_orderSummary.alipayRevenue / channelSum * 100).round()
+                : 0;
+            final manPct = channelSum > 0 ? max(0, 100 - wxPct - aliPct) : 0;
+
+            return Column(
               children: [
-                ManagerKpiTile(
-                  label: '全量实收总额',
-                  value: fmt.format(_orderSummary.totalRevenue),
-                  accent: p.ok,
-                  icon: Icons.payments_outlined,
+                GridView.count(
+                  crossAxisCount: cols,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: constraints.maxWidth >= 700 ? 2.4 : 1.9,
+                  children: [
+                    ManagerKpiTile(
+                      label: '实收',
+                      value: fmt.format(_orderSummary.totalRevenue),
+                      accent: p.ok,
+                      accentValue: true,
+                    ),
+                    ManagerKpiTile(
+                      label: '有效单',
+                      value: '${_orderSummary.paidCount}',
+                      accent: p.info,
+                    ),
+                    ManagerKpiTile(
+                      label: hasCostData ? '毛利' : '客单价',
+                      value: fmt.format(hasCostData ? estimatedGrossProfit : avgOrder),
+                      accent: p.brand,
+                      accentValue: hasCostData,
+                    ),
+                    ManagerKpiTile(
+                      label: hasCostData ? '客单价' : '微信',
+                      value: fmt.format(hasCostData ? avgOrder : _orderSummary.wechatRevenue),
+                      accent: hasCostData ? p.ink3 : p.wechat,
+                    ),
+                  ],
                 ),
-                ManagerKpiTile(
-                  label: '有效订单',
-                  value: '${_orderSummary.paidCount} 笔',
-                  accent: p.info,
-                  icon: Icons.receipt_long_outlined,
-                ),
-                ManagerKpiTile(
-                  label: '支付宝实收',
-                  value: fmt.format(_orderSummary.alipayRevenue),
-                  accent: p.alipay,
-                  icon: Icons.account_balance_wallet_outlined,
-                ),
-                ManagerKpiTile(
-                  label: '微信实收',
-                  value: fmt.format(_orderSummary.wechatRevenue),
-                  accent: p.wechat,
-                  icon: Icons.chat_bubble_outline_rounded,
-                ),
-                ManagerKpiTile(
-                  label: '人工确认',
-                  value: fmt.format(_orderSummary.manualRevenue),
-                  accent: p.warn,
-                  icon: Icons.verified_outlined,
-                ),
-                if (hasCostData)
-                  ManagerKpiTile(
-                    label: '估算毛利(近200单)',
-                    value: fmt.format(estimatedGrossProfit),
-                    accent: p.brand,
-                    icon: Icons.trending_up_rounded,
+                if (channelSum > 0) ...[
+                  const SizedBox(height: 10),
+                  ManagerSurfaceCard(
+                    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+                    child: Column(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: SizedBox(
+                            height: 9,
+                            child: Row(
+                              children: [
+                                if (wxPct > 0)
+                                  Expanded(
+                                    flex: wxPct,
+                                    child: Container(color: p.wechat),
+                                  ),
+                                if (aliPct > 0)
+                                  Expanded(
+                                    flex: aliPct,
+                                    child: Container(color: p.alipay),
+                                  ),
+                                if (manPct > 0)
+                                  Expanded(
+                                    flex: manPct,
+                                    child: Container(color: p.warn),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '微信 $wxPct% · ${fmt.format(_orderSummary.wechatRevenue)}',
+                              style: TextStyle(
+                                color: p.wechat,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            Text(
+                              '支付宝 $aliPct% · ${fmt.format(_orderSummary.alipayRevenue)}',
+                              style: TextStyle(
+                                color: p.alipay,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            if (_orderSummary.manualRevenue > 0)
+                              Text(
+                                '人工 $manPct%',
+                                style: TextStyle(
+                                  color: p.warn,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
+                ],
               ],
             );
           },
         ),
         if (topSellers.isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Card(
             child: ExpansionTile(
-              leading: const Icon(Icons.leaderboard_outlined),
-              title: Text('热销商品排行 TOP ${min(10, topSellers.length)}'),
+              leading: const Icon(Icons.leaderboard_outlined, size: 19),
+              title: Text(
+                '热销 TOP ${min(10, topSellers.length)}',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              ),
               children: [
                 for (var i = 0; i < min(10, topSellers.length); i++)
                   ListTile(
                     dense: true,
-                    leading: CircleAvatar(
-                      radius: 13,
-                      child: Text('${i + 1}', style: const TextStyle(fontSize: 12)),
+                    leading: Text(
+                      '${i + 1}',
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     title: Text(topSellerName[topSellers[i]] ?? topSellers[i]),
                     trailing: Text(
                       '${topSellerQty[topSellers[i]]} 件 · ${fmt.format(topSellerRev[topSellers[i]] ?? 0)}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
               ],
@@ -2953,42 +3065,69 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
         ],
         const SizedBox(height: 12),
         if (displayedOrders.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('当前筛选范围内暂无订单')),
-            ),
+          const ManagerEmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: '暂无订单',
           )
         else
           ...displayedOrders.map((o) {
+            final pal = ManagerPalette.of(context);
             final dt = dtFmt.format(DateTime.fromMillisecondsSinceEpoch(o.timestamp));
             final totalQty = o.items.fold<int>(0, (s, i) => s + i.quantity);
-            return Card(
-              child: ExpansionTile(
-                leading: Icon(
-                  o.isPaid ? Icons.check_circle : Icons.cancel_outlined,
-                  color: o.isPaid ? Colors.green : Colors.orange,
-                ),
-                title: Text(
-                  '${fmt.format(o.totalAmount)} · ${_orderStatusLabel(o.status)}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  '单号: ${o.id} · $dt · $totalQty 件'
-                  '${o.deviceId != null ? ' · 终端 ${o.deviceId}' : ''}',
-                ),
-                children: [
-                  for (final item in o.items)
-                    ListTile(
-                      dense: true,
-                      title: Text(item.name),
-                      subtitle: Text('条码: ${item.barcode} · 单价 ${fmt.format(item.price)}'),
-                      trailing: Text(
-                        '×${item.quantity}  ${fmt.format(item.price * item.quantity)}',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Card(
+                child: ExpansionTile(
+                  leading: Icon(
+                    o.isPaid ? Icons.check_circle : Icons.cancel_outlined,
+                    size: 19,
+                    color: o.isPaid ? pal.ok : pal.warn,
+                  ),
+                  title: Row(
+                    children: [
+                      Text(
+                        fmt.format(o.totalAmount),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
+                      const SizedBox(width: 8),
+                      _tinyBadge(
+                        _orderStatusLabel(o.status),
+                        o.status == OrderStatus.paidWechat
+                            ? pal.wechat
+                            : o.status == OrderStatus.paidAlipay
+                                ? pal.alipay
+                                : o.isPaid
+                                    ? pal.warn
+                                    : pal.err,
+                      ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    '$dt · $totalQty 件${o.deviceId != null ? ' · ${o.deviceId}' : ''}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: pal.ink3,
+                      fontFamily: 'monospace',
                     ),
-                ],
+                  ),
+                  children: [
+                    for (final item in o.items)
+                      ListTile(
+                        dense: true,
+                        title: Text(item.name),
+                        trailing: Text(
+                          '×${item.quantity}  ${fmt.format(item.price * item.quantity)}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             );
           }),
@@ -3010,313 +3149,329 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   // ==================== Tab 3: Device Config & QRs (Full Parity, Bug-Free) ====================
 
   Widget _buildConfigAndQrTab(BuildContext context) {
+    final p = ManagerPalette.of(context);
     final deviceId = _selectedDeviceId;
     if (deviceId == null) {
-      return const Center(child: Text('请先在「终端与远控」中选择一个在线终端'));
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: ManagerEmptyState(
+          icon: Icons.tune_outlined,
+          title: '未选择终端',
+        ),
+      );
     }
 
     final customProviders = _deviceQrs
         .map((e) => e['provider']?.toString() ?? '')
-        .where((p) => p.isNotEmpty && p != 'alipay' && p != 'wechat' && p != 'default')
+        .where((prov) =>
+            prov.isNotEmpty && prov != 'alipay' && prov != 'wechat' && prov != 'default')
         .toSet()
         .toList()
       ..sort();
-    final providers = ['alipay', 'wechat', 'default', ...customProviders];
+    final providers = ['wechat', 'alipay', 'default', ...customProviders];
 
-    return ListView(
+    void submitConfig() {
+      final bagPrice = double.tryParse(_cfgBagPriceCtrl.text.trim()) ?? 0.5;
+      final idleMin = int.tryParse(_cfgIdleMinutesCtrl.text.trim()) ?? 5;
+      final next = Map<String, dynamic>.from(_deviceConfig)
+        ..['storeName'] = _cfgStoreNameCtrl.text.trim()
+        ..['kioskId'] = _cfgKioskIdCtrl.text.trim()
+        ..['welcomeMessage'] = _cfgWelcomeCtrl.text.trim()
+        ..['themeMode'] = _cfgThemeMode
+        ..['standbyDimEnabled'] = _cfgStandbyDim
+        ..['scanMode'] = _cfgScanMode
+        ..['voiceEnabled'] = _cfgVoiceEnabled
+        ..['bagEnabled'] = _cfgBagEnabled
+        ..['bagPrice'] = bagPrice < 0 ? 0.0 : bagPrice
+        ..['idleTimeoutMinutes'] = idleMin < 1 ? 1 : idleMin
+        ..['backgroundServerEnabled'] = _cfgBackgroundServer;
+      _saveDeviceConfig(next);
+    }
+
+    final configCard = ManagerSurfaceCard(
       padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '云端门店与终端配置 ($deviceId · r$_deviceConfigRev)',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    if (_cfgDirty)
-                      _tinyBadge('有未保存修改', Colors.orange),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _cfgStoreNameCtrl,
-                        onChanged: (_) => setState(() => _cfgDirty = true),
-                        decoration: const InputDecoration(
-                          labelText: '门店名称',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _cfgKioskIdCtrl,
-                        onChanged: (_) => setState(() => _cfgDirty = true),
-                        decoration: const InputDecoration(
-                          labelText: '终端编号 (kioskId)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _cfgWelcomeCtrl,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _cfgStoreNameCtrl,
                   onChanged: (_) => setState(() => _cfgDirty = true),
-                  decoration: const InputDecoration(
-                    labelText: '欢迎语',
-                    border: OutlineInputBorder(),
+                  decoration: const InputDecoration(labelText: '门店名称'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _cfgKioskIdCtrl,
+                  onChanged: (_) => setState(() => _cfgDirty = true),
+                  decoration: const InputDecoration(labelText: '终端编号'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _cfgWelcomeCtrl,
+            onChanged: (_) => setState(() => _cfgDirty = true),
+            decoration: const InputDecoration(labelText: '待机文案'),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _cfgThemeMode,
+                  decoration: const InputDecoration(labelText: '主题'),
+                  items: const [
+                    DropdownMenuItem(value: 'light', child: Text('浅色')),
+                    DropdownMenuItem(value: 'dark', child: Text('深色')),
+                    DropdownMenuItem(value: 'system', child: Text('跟随系统')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _cfgThemeMode = v;
+                        _cfgDirty = true;
+                      });
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _cfgScanMode,
+                  decoration: const InputDecoration(labelText: '扫码'),
+                  items: const [
+                    DropdownMenuItem(value: 'usb_hid', child: Text('USB 扫码枪')),
+                    DropdownMenuItem(value: 'camera', child: Text('摄像头')),
+                    DropdownMenuItem(value: 'manual_only', child: Text('仅触屏')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _cfgScanMode = v;
+                        _cfgDirty = true;
+                      });
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _cfgBagPriceCtrl,
+                  onChanged: (_) => setState(() => _cfgDirty = true),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: '购物袋 (¥)'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _cfgIdleMinutesCtrl,
+                  onChanged: (_) => setState(() => _cfgDirty = true),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(labelText: '待机 (分钟)'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('购物袋'),
+            value: _cfgBagEnabled,
+            onChanged: (v) => setState(() {
+              _cfgBagEnabled = v;
+              _cfgDirty = true;
+            }),
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('语音播报'),
+            value: _cfgVoiceEnabled,
+            onChanged: (v) => setState(() {
+              _cfgVoiceEnabled = v;
+              _cfgDirty = true;
+            }),
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('待机暗屏'),
+            value: _cfgStandbyDim,
+            onChanged: (v) => setState(() {
+              _cfgStandbyDim = v;
+              _cfgDirty = true;
+            }),
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('LAN :8081'),
+            value: _cfgBackgroundServer,
+            onChanged: (v) => setState(() {
+              _cfgBackgroundServer = v;
+              _cfgDirty = true;
+            }),
+          ),
+        ],
+      ),
+    );
+
+    final qrGrid = Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        ...providers.map((prov) {
+          final meta = _deviceQrs.where((e) => e['provider'] == prov).firstOrNull;
+          final cacheKey = '$deviceId:$prov:${meta?['sha256']}';
+          final imgBytes = _qrImageCache[cacheKey];
+          final (title, accent) = switch (prov) {
+            'wechat' => ('微信支付', p.wechat),
+            'alipay' => ('支付宝', p.alipay),
+            'default' => ('通用', p.ink2),
+            _ => (prov.toUpperCase(), p.brand),
+          };
+          return SizedBox(
+            width: 210,
+            child: ManagerSurfaceCard(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _cfgThemeMode,
-                        decoration: const InputDecoration(
-                          labelText: '主题模式',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: const [
-                          DropdownMenuItem(value: 'light', child: Text('浅色 (Light)')),
-                          DropdownMenuItem(value: 'dark', child: Text('深色 (Dark)')),
-                          DropdownMenuItem(value: 'system', child: Text('跟随系统')),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(() {
-                              _cfgThemeMode = v;
-                              _cfgDirty = true;
-                            });
-                          }
-                        },
+                  const SizedBox(height: 10),
+                  Container(
+                    height: 136,
+                    width: 136,
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: p.line),
+                    ),
+                    child: imgBytes != null
+                        ? Image.memory(imgBytes, fit: BoxFit.contain)
+                        : Icon(Icons.qr_code_2, size: 48, color: p.ink3),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => _uploadQr(prov),
+                        child: Text(meta != null ? '替换' : '上传'),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _cfgScanMode,
-                        decoration: const InputDecoration(
-                          labelText: '扫码模式',
-                          border: OutlineInputBorder(),
+                      if (meta != null) ...[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: '删除',
+                          icon: Icon(Icons.delete_outline, color: p.err, size: 18),
+                          onPressed: () async {
+                            final ok = await _confirmAction(
+                              title: '删除收款码',
+                              message: title,
+                              confirmLabel: '删除',
+                              destructive: true,
+                            );
+                            if (!ok) return;
+                            try {
+                              await _api.deleteQrImage(deviceId, prov);
+                              _toast('已删除');
+                              await _refreshDeviceQrsOnly();
+                            } catch (e) {
+                              _toast('删除失败：$e');
+                            }
+                          },
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 'usb_hid', child: Text('USB HID 扫码枪')),
-                          DropdownMenuItem(value: 'camera', child: Text('摄像头扫码')),
-                          DropdownMenuItem(value: 'manual_only', child: Text('仅手动选品')),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            setState(() {
-                              _cfgScanMode = v;
-                              _cfgDirty = true;
-                            });
-                          }
-                        },
-                      ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+        SizedBox(
+          width: 210,
+          height: 224,
+          child: ManagerSurfaceCard(
+            onTap: _showAddCustomQrDialog,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add_rounded, size: 26, color: p.ink3),
+                  const SizedBox(height: 6),
+                  Text(
+                    '自定义',
+                    style: TextStyle(
+                      color: p.ink3,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _cfgBagPriceCtrl,
-                        onChanged: (_) => setState(() => _cfgDirty = true),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: '购物袋价格 (元)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _cfgIdleMinutesCtrl,
-                        onChanged: (_) => setState(() => _cfgDirty = true),
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                        decoration: const InputDecoration(
-                          labelText: '屏保待机超时 (分钟)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('启用购物袋加购按钮'),
-                  value: _cfgBagEnabled,
-                  onChanged: (v) => setState(() {
-                    _cfgBagEnabled = v;
-                    _cfgDirty = true;
-                  }),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('语音播报提示'),
-                  value: _cfgVoiceEnabled,
-                  onChanged: (v) => setState(() {
-                    _cfgVoiceEnabled = v;
-                    _cfgDirty = true;
-                  }),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('待机屏保自动调暗屏幕'),
-                  value: _cfgStandbyDim,
-                  onChanged: (v) => setState(() {
-                    _cfgStandbyDim = v;
-                    _cfgDirty = true;
-                  }),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('开启局域网管理服务 (HTTP :8081)'),
-                  value: _cfgBackgroundServer,
-                  onChanged: (v) => setState(() {
-                    _cfgBackgroundServer = v;
-                    _cfgDirty = true;
-                  }),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () {
-                        final bagPrice = double.tryParse(_cfgBagPriceCtrl.text.trim()) ?? 0.5;
-                        final idleMin = int.tryParse(_cfgIdleMinutesCtrl.text.trim()) ?? 5;
-                        final next = Map<String, dynamic>.from(_deviceConfig)
-                          ..['storeName'] = _cfgStoreNameCtrl.text.trim()
-                          ..['kioskId'] = _cfgKioskIdCtrl.text.trim()
-                          ..['welcomeMessage'] = _cfgWelcomeCtrl.text.trim()
-                          ..['themeMode'] = _cfgThemeMode
-                          ..['standbyDimEnabled'] = _cfgStandbyDim
-                          ..['scanMode'] = _cfgScanMode
-                          ..['voiceEnabled'] = _cfgVoiceEnabled
-                          ..['bagEnabled'] = _cfgBagEnabled
-                          ..['bagPrice'] = bagPrice < 0 ? 0.0 : bagPrice
-                          ..['idleTimeoutMinutes'] = idleMin < 1 ? 1 : idleMin
-                          ..['backgroundServerEnabled'] = _cfgBackgroundServer;
-                        _saveDeviceConfig(next);
-                      },
-                      icon: const Icon(Icons.save_outlined),
-                      label: const Text('保存并实时下发'),
-                    ),
-                    const SizedBox(width: 10),
-                    TextButton(
-                      onPressed: () => _refreshDeviceConfigOnly(preserveDirty: false),
-                      child: const Text('从云端重新加载'),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '云端收款码（自动下发到终端）',
-                style: Theme.of(context).textTheme.titleMedium,
+      ],
+    );
+
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        ManagerSectionHeader(
+          title: deviceId,
+          countLabel: 'r$_deviceConfigRev',
+          actions: [
+            if (_cfgDirty)
+              OutlinedButton(
+                onPressed: () => _refreshDeviceConfigOnly(preserveDirty: false),
+                child: const Text('重置'),
               ),
-            ),
-            OutlinedButton.icon(
-              onPressed: _showAddCustomQrDialog,
-              icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-              label: const Text('添加自定义渠道'),
+            FilledButton(
+              onPressed: submitConfig,
+              child: Text(_cfgDirty ? '保存 ·' : '保存'),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: providers.map((prov) {
-            final meta = _deviceQrs.where((e) => e['provider'] == prov).firstOrNull;
-            final cacheKey = '$deviceId:$prov:${meta?['sha256']}';
-            final imgBytes = _qrImageCache[cacheKey];
-            final title = switch (prov) {
-              'alipay' => '支付宝 (ALIPAY)',
-              'wechat' => '微信支付 (WECHAT)',
-              'default' => '通用收款码 (DEFAULT)',
-              _ => prov.toUpperCase(),
-            };
-            return SizedBox(
-              width: 240,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        height: 160,
-                        child: imgBytes != null
-                            ? Image.memory(imgBytes, fit: BoxFit.contain)
-                            : const Center(
-                                child: Icon(Icons.qr_code_2, size: 64, color: Colors.grey),
-                              ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          FilledButton.tonal(
-                            onPressed: () => _uploadQr(prov),
-                            child: Text(meta != null ? '替换' : '上传'),
-                          ),
-                          if (meta != null) ...[
-                            const SizedBox(width: 8),
-                            IconButton(
-                              tooltip: '删除收款码',
-                              icon: const Icon(Icons.delete_outline, color: Colors.red),
-                              onPressed: () async {
-                                final ok = await _confirmAction(
-                                  title: '删除收款码',
-                                  message: '确认删除 [$prov] 收款码？终端将同步移除该收款码。',
-                                  confirmLabel: '确认删除',
-                                  destructive: true,
-                                );
-                                if (!ok) return;
-                                try {
-                                  await _api.deleteQrImage(deviceId, prov);
-                                  _toast('已删除 $prov 收款码');
-                                  await _refreshDeviceQrsOnly();
-                                } catch (e) {
-                                  _toast('删除失败：$e');
-                                }
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
+        const SizedBox(height: 14),
+        if (isWide)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: configCard),
+              const SizedBox(width: 16),
+              Expanded(flex: 4, child: qrGrid),
+            ],
+          )
+        else ...[
+          configCard,
+          const SizedBox(height: 16),
+          qrGrid,
+        ],
       ],
     );
   }
@@ -3421,216 +3576,257 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
   }
 
   Widget _buildBackupsAndPitrTab(BuildContext context) {
-    final dtFmt = DateFormat('yyyy-MM-dd HH:mm:ss');
+    final p = ManagerPalette.of(context);
+    final dtFmt = DateFormat('MM-dd HH:mm');
     final deviceMap = {for (final d in _devices) d.deviceId: d};
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '30 天云端时光机 (Durable Object SQLite PITR)',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  '书签会持久保存在云端，刷新页面不丢失；也支持直接选择过去 30 天内任意时间点回滚。',
-                  style: TextStyle(color: Colors.grey, fontSize: 12),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: _createNamedPitrBookmark,
-                      icon: const Icon(Icons.bookmark_add_outlined),
-                      label: const Text('记录当前书签'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _restorePitrByTimePicker,
-                      icon: const Icon(Icons.schedule),
-                      label: const Text('按时间点回滚'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _restorePitrByManualBookmark,
-                      icon: const Icon(Icons.restore),
-                      label: const Text('输入书签回滚'),
-                    ),
-                  ],
-                ),
-                if (_lastUndoBookmark != null && _lastUndoBookmark!.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.blue.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SelectableText(
-                      '最近一次回滚的撤销书签（Undo Bookmark）：\n$_lastUndoBookmark',
-                      style: const TextStyle(fontSize: 12),
-                    ),
+        ManagerSurfaceCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ManagerSectionHeader(
+                title: '30 天时光机',
+                actions: [
+                  OutlinedButton(
+                    onPressed: _createNamedPitrBookmark,
+                    child: const Text('+ 书签'),
+                  ),
+                  OutlinedButton(
+                    onPressed: _restorePitrByManualBookmark,
+                    child: const Text('书签回滚'),
+                  ),
+                  FilledButton(
+                    onPressed: _restorePitrByTimePicker,
+                    child: const Text('按时间回滚'),
                   ),
                 ],
-                if (_pitrBookmarks.isNotEmpty) ...[
-                  const Divider(height: 22),
-                  const Text('已保存书签历史', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  ..._pitrBookmarks.take(10).map((bm) {
-                    final created = dtFmt.format(
-                      DateTime.fromMillisecondsSinceEpoch(bm.createdAt),
-                    );
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.bookmark_outline, size: 20),
-                      title: Text(bm.label.isEmpty ? '手动快照' : bm.label),
-                      subtitle: Text('$created · ${bm.createdBy}\n${bm.bookmark}'),
-                      trailing: OutlinedButton(
-                        onPressed: () async {
-                          final ok = await _confirmAction(
-                            title: '确认回滚到该书签',
-                            message: '确认回滚门店 (${_auth.storeId}) 云端数据库到「${bm.label.isEmpty ? created : bm.label}」？',
-                            confirmLabel: '确认回滚',
-                            destructive: true,
-                          );
-                          if (!ok) return;
-                          try {
-                            final res = await _api.restorePitr(bookmark: bm.bookmark);
-                            setState(() => _lastUndoBookmark = res.undoBookmark);
-                            _toast('已回滚至书签并生成撤销书签');
-                            await _refreshAll();
-                          } catch (e) {
-                            _toast('回滚失败：$e');
-                          }
-                        },
-                        child: const Text('回滚'),
-                      ),
-                    );
-                  }),
+              ),
+              if (_lastUndoBookmark != null && _lastUndoBookmark!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: p.infoTint,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: SelectableText(
+                    'Undo: $_lastUndoBookmark',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: p.info,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ),
+              ],
+              if (_pitrBookmarks.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Divider(height: 1, color: p.line),
+                for (var i = 0; i < min(10, _pitrBookmarks.length); i++) ...[
+                  if (i > 0) Divider(height: 1, color: p.line),
+                  Builder(
+                    builder: (_) {
+                      final bm = _pitrBookmarks[i];
+                      final created = dtFmt.format(
+                        DateTime.fromMillisecondsSinceEpoch(bm.createdAt),
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    bm.label.isEmpty ? '书签' : bm.label,
+                                    style: TextStyle(
+                                      color: p.ink,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$created · ${bm.createdBy}',
+                                    style: TextStyle(
+                                      color: p.ink3,
+                                      fontSize: 11.5,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: () async {
+                                final ok = await _confirmAction(
+                                  title: '回滚书签',
+                                  message: bm.label.isEmpty ? created : bm.label,
+                                  confirmLabel: '回滚',
+                                  destructive: true,
+                                );
+                                if (!ok) return;
+                                try {
+                                  final res = await _api.restorePitr(bookmark: bm.bookmark);
+                                  setState(() => _lastUndoBookmark = res.undoBookmark);
+                                  _toast('已回滚');
+                                  await _refreshAll();
+                                } catch (e) {
+                                  _toast('回滚失败：$e');
+                                }
+                              },
+                              child: const Text('回滚'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        ManagerSectionHeader(
+          title: '快照',
+          countLabel: '${_backups.length}',
+          actions: [
+            if (_selectedDeviceId != null)
+              OutlinedButton(
+                onPressed: () => _sendRemoteCommand('backup_now'),
+                child: const Text('立即备份'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_backups.isEmpty)
+          const ManagerEmptyState(
+            icon: Icons.storage_outlined,
+            title: '暂无快照',
+          )
+        else
+          ManagerSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < _backups.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: p.line),
+                  Builder(
+                    builder: (_) {
+                      final b = _backups[i];
+                      final dt = dtFmt.format(
+                        DateTime.fromMillisecondsSinceEpoch(b.createdAt),
+                      );
+                      final kb = (b.sizeBytes / 1024).toStringAsFixed(1);
+                      final ownerDev = deviceMap[b.deviceId];
+                      final ownerLabel = ownerDev != null && ownerDev.label.isNotEmpty
+                          ? ownerDev.label
+                          : b.deviceId;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$ownerLabel · ${kb}KB',
+                                    style: TextStyle(
+                                      color: p.ink,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$dt · ${b.id}',
+                                    style: TextStyle(
+                                      color: p.ink3,
+                                      fontSize: 11.5,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '下载',
+                              icon: Icon(Icons.download_outlined, size: 18, color: p.ink2),
+                              onPressed: () async {
+                                try {
+                                  final signedUrl = await _api.getBackupSignedUrl(b.deviceId, b.id);
+                                  final opened = await launchUrl(
+                                    Uri.parse(signedUrl),
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                  if (!opened) {
+                                    await Clipboard.setData(ClipboardData(text: signedUrl));
+                                    _toast('下载链接已复制');
+                                  }
+                                } catch (e) {
+                                  _toast('获取链接失败：$e');
+                                }
+                              },
+                            ),
+                            OutlinedButton(
+                              onPressed: () async {
+                                final ok = await _confirmAction(
+                                  title: '恢复快照',
+                                  message: '$ownerLabel · ${b.id}',
+                                  confirmLabel: '恢复',
+                                  destructive: true,
+                                );
+                                if (!ok) return;
+                                try {
+                                  final signedUrl = await _api.getBackupSignedUrl(b.deviceId, b.id);
+                                  await _sendRemoteCommand(
+                                    'restore_backup',
+                                    targetDeviceId: b.deviceId,
+                                    payload: {'signedUrl': signedUrl, 'backupId': b.id},
+                                  );
+                                } catch (e) {
+                                  _toast('恢复失败：$e');
+                                }
+                              },
+                              child: const Text('恢复'),
+                            ),
+                            IconButton(
+                              tooltip: '删除',
+                              icon: Icon(Icons.delete_outline, size: 18, color: p.err),
+                              onPressed: () async {
+                                final ok = await _confirmAction(
+                                  title: '删除快照',
+                                  message: b.id,
+                                  confirmLabel: '删除',
+                                  destructive: true,
+                                );
+                                if (!ok) return;
+                                try {
+                                  await _api.deleteBackup(b.deviceId, b.id);
+                                  _toast('已删除');
+                                  await _refreshBackupsAndPitrOnly();
+                                } catch (e) {
+                                  _toast('删除失败：$e');
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '终端 SQLite 云端备份 (${_backups.length} · 每台设备自动保留最近 10 份)',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            if (_selectedDeviceId != null)
-              FilledButton.icon(
-                onPressed: () => _sendRemoteCommand('backup_now'),
-                icon: const Icon(Icons.backup),
-                label: const Text('通知终端立即备份'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (_backups.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('暂无终端云端备份')),
-            ),
-          )
-        else
-          ..._backups.map((b) {
-            final dt = dtFmt.format(DateTime.fromMillisecondsSinceEpoch(b.createdAt));
-            final kb = (b.sizeBytes / 1024).toStringAsFixed(1);
-            final ownerDev = deviceMap[b.deviceId];
-            final ownerLabel = ownerDev != null && ownerDev.label.isNotEmpty
-                ? '${ownerDev.label} (${b.deviceId})'
-                : b.deviceId;
-            return Card(
-              child: ListTile(
-                leading: const Icon(Icons.storage_outlined),
-                title: Text('$ownerLabel · ${kb}KB'),
-                subtitle: Text('$dt · ID: ${b.id}'),
-                trailing: Wrap(
-                  spacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        try {
-                          final signedUrl = await _api.getBackupSignedUrl(b.deviceId, b.id);
-                          final opened = await launchUrl(
-                            Uri.parse(signedUrl),
-                            mode: LaunchMode.externalApplication,
-                          );
-                          if (!opened) {
-                            await Clipboard.setData(ClipboardData(text: signedUrl));
-                            _toast('临时签名下载链接已复制（10 分钟有效）');
-                          }
-                        } catch (e) {
-                          _toast('生成下载链接失败：$e');
-                        }
-                      },
-                      icon: const Icon(Icons.download_outlined, size: 16),
-                      label: const Text('下载'),
-                    ),
-                    FilledButton.tonal(
-                      onPressed: () async {
-                        final onlineHint = (ownerDev?.online == true)
-                            ? ''
-                            : '\n\n注意：目标终端当前离线，指令将排队等待其上线后执行。';
-                        final ok = await _confirmAction(
-                          title: '确认远程恢复到原终端',
-                          message:
-                              '将把备份 ${b.id} 严格恢复到其所属终端：\n$ownerLabel\n（系统禁止跨设备误恢复；若终端正在结账将自动拒绝执行）$onlineHint',
-                          confirmLabel: '确认恢复',
-                          destructive: true,
-                        );
-                        if (!ok) return;
-                        try {
-                          final signedUrl = await _api.getBackupSignedUrl(b.deviceId, b.id);
-                          await _sendRemoteCommand(
-                            'restore_backup',
-                            targetDeviceId: b.deviceId,
-                            payload: {'signedUrl': signedUrl, 'backupId': b.id},
-                          );
-                        } catch (e) {
-                          _toast('远程恢复失败：$e');
-                        }
-                      },
-                      child: const Text('恢复到原终端'),
-                    ),
-                    IconButton(
-                      tooltip: '删除此备份',
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      onPressed: () async {
-                        final ok = await _confirmAction(
-                          title: '删除云端备份',
-                          message: '确认永久删除终端 $ownerLabel 的备份 ${b.id}？',
-                          confirmLabel: '确认删除',
-                          destructive: true,
-                        );
-                        if (!ok) return;
-                        try {
-                          await _api.deleteBackup(b.deviceId, b.id);
-                          _toast('已删除备份 ${b.id}');
-                          await _refreshBackupsAndPitrOnly();
-                        } catch (e) {
-                          _toast('删除备份失败：$e');
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
       ],
     );
   }
