@@ -25,6 +25,7 @@ import com.secgo.supervisor.protocol.OtaPolicy
 import com.secgo.supervisor.protocol.OtaProtocol
 import com.secgo.supervisor.security.PackageVerifier
 import com.secgo.supervisor.system.SystemIntegrationHelper
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -1182,7 +1183,8 @@ class SupervisorDaemonService : Service() {
                         .put("lastError", config.lastError ?: "")
                         .put("mirrorPrefix", config.mirrorPrefix)
                         .put("watchdogPaused", System.currentTimeMillis() < config.maintenancePauseUntilMs)
-                        .put("isDeviceOwner", apkInstaller.isDeviceOwner()),
+                        .put("isDeviceOwner", apkInstaller.isDeviceOwner())
+                        .put("storageDiagnostics", buildStorageDiagnosticsJson()),
                 )
 
             val response = cloudClient.sendHeartbeat(baseUrl, storeId, token, payload) ?: return
@@ -1303,6 +1305,58 @@ class SupervisorDaemonService : Service() {
                 }
             }
         }
+    }
+
+    private fun directorySizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var total = 0L
+        val children = dir.listFiles() ?: return 0L
+        for (child in children) {
+            total += if (child.isDirectory) directorySizeBytes(child) else child.length()
+        }
+        return total
+    }
+
+    private fun buildStorageDiagnosticsJson(): JSONObject {
+        val filesBytes = try {
+            directorySizeBytes(storageContext.filesDir)
+        } catch (_: Exception) {
+            -1L
+        }
+        val cacheBytes = try {
+            listOfNotNull(cacheDir, storageContext.cacheDir)
+                .distinctBy { it.absolutePath }
+                .sumOf { directorySizeBytes(it) }
+        } catch (_: Exception) {
+            -1L
+        }
+        val otaFilesArr = JSONArray()
+        val scanDirs = listOf(
+            "ota" to getOtaDir(),
+            "data_ota" to File("/data/ota_package"),
+        )
+        for ((prefix, dir) in scanDirs) {
+            val entries = try {
+                dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.length() }.orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (f in entries.take(10)) {
+                otaFilesArr.put(
+                    JSONObject()
+                        .put("dir", prefix)
+                        .put("name", f.name)
+                        .put("bytes", f.length()),
+                )
+            }
+        }
+        return JSONObject()
+            .put("supervisorFilesBytes", filesBytes)
+            .put("supervisorCacheBytes", cacheBytes)
+            .put("otaFiles", otaFilesArr)
+            .put("systemOtaState", systemOtaManager.state.wireValue)
+            .put("systemOtaError", systemOtaManager.lastError ?: "")
     }
 
     private fun getOtaDir(): File = File(storageContext.filesDir, "ota").apply { mkdirs() }

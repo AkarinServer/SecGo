@@ -91,7 +91,8 @@ export type DeviceCommandType =
   | "update_pin"
   | "sync_products"
   | "sync_config"
-  | "sync_qrs";
+  | "sync_qrs"
+  | "fetch_diagnostics";
 
 export type DeviceCommandStatus =
   | "pending"

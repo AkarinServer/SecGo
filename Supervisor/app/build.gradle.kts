@@ -34,8 +34,8 @@ android {
         minSdk = 24
         // Target Android 10 (API 29) for RK3399 HST-D1 priv-app compatibility
         targetSdk = 29
-        versionCode = 7
-        versionName = "1.2.5"
+        versionCode = 8
+        versionName = "1.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

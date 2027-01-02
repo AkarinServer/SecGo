@@ -108,6 +108,19 @@ test("SecGo CloudServer end-to-end: OIDC, multi-store, WS remote reboot, field-m
               if (req.url.startsWith("https://barcode100.market.alicloudapi.com/getBarcode?Code=")) {
                 assert.equal(req.headers.get("Authorization"), "APPCODE secret-alicloud-appcode");
                 aliCloudHits++;
+                if (req.url.endsWith("6901234567890")) {
+                  return new MiniflareResponse(
+                    JSON.stringify({
+                      status: "200",
+                      Barcode: "6901234567890",
+                      ItemName: "可口可乐汽水",
+                      BrandName: "可口可乐",
+                      ItemSpecification: "330ml",
+                      ItemClassName: "碳酸饮料",
+                    }),
+                    { status: 200, headers: { "content-type": "application/json" } },
+                  );
+                }
                 return new MiniflareResponse(
                   JSON.stringify({
                     showapi_res_body: {
@@ -458,6 +471,25 @@ test("SecGo CloudServer end-to-end: OIDC, multi-store, WS remote reboot, field-m
   assert.equal(bc2Json.name, "农夫山泉饮用天然水");
   assert.equal(bc2Json.source, "cache");
   assert.equal(aliCloudHits, 1);
+
+  // Verify barcode100 PascalCase payload (ItemName / BrandName / ItemSpecification / ItemClassName)
+  const bc3 = await mf.dispatchFetch("https://cloud.secgo.local/api/barcode/6901234567890", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(bc3.status, 200);
+  const bc3Json = (await bc3.json()) as {
+    name: string;
+    brand: string;
+    size: string;
+    type: string;
+    source: string;
+  };
+  assert.equal(bc3Json.name, "可口可乐汽水");
+  assert.equal(bc3Json.brand, "可口可乐");
+  assert.equal(bc3Json.size, "330ml");
+  assert.equal(bc3Json.type, "碳酸饮料");
+  assert.equal(bc3Json.source, "alicloud");
+  assert.equal(aliCloudHits, 2);
 
   // 11. Zero-config Device Auto-Enrollment + device self-sync config/QR + telemetry extra deep-merge
   const badEnroll = await mf.dispatchFetch(

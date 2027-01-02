@@ -238,6 +238,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       },
       onMismatch: (_) {},
       onMismatchDetail: (event) {
+        CloudSyncService.instance.recordPaymentMismatch(event);
         if (!mounted) return;
         final expected = event.expectedYuan.toStringAsFixed(2);
         final actual = event.parsedYuan.toStringAsFixed(2);
