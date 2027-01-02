@@ -8,11 +8,13 @@ class PaymentMismatchEvent {
   final int expectedFen;
   final int parsedFen;
   final String providerPackage;
+  final String combinedText;
 
   const PaymentMismatchEvent({
     required this.expectedFen,
     required this.parsedFen,
     required this.providerPackage,
+    this.combinedText = '',
   });
 
   double get expectedYuan => expectedFen / 100.0;
@@ -250,6 +252,7 @@ class PaymentNotificationWatchService {
           expectedFen: expectedFen,
           parsedFen: parsedFen,
           providerPackage: providerPackage,
+          combinedText: combined,
         ),
       );
       return;

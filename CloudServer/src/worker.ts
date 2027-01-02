@@ -58,6 +58,7 @@ const VALID_COMMAND_TYPES = new Set<DeviceCommandType>([
   "sync_products",
   "sync_config",
   "sync_qrs",
+  "fetch_diagnostics",
 ]);
 
 const logger = createLogger("secgo-cloud");

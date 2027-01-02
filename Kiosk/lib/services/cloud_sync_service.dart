@@ -6,7 +6,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:kiosk/db/database_helper.dart';
 import 'package:kiosk/models/product.dart';
+import 'package:kiosk/services/android_notification_listener_service.dart';
 import 'package:kiosk/services/ota_supervisor_service.dart';
+import 'package:kiosk/services/payment_notification_watch_service.dart';
 import 'package:kiosk/services/restore_notifier.dart';
 import 'package:kiosk/services/server/kiosk_server.dart';
 import 'package:kiosk/services/settings_service.dart';
@@ -70,10 +72,13 @@ class CloudSyncService {
   static final CloudSyncService instance = CloudSyncService._();
 
   final SettingsService _settings = SettingsService();
+  final AndroidNotificationListenerService _notificationListener =
+      AndroidNotificationListenerService();
   final ValueNotifier<CloudConnectionSnapshot> statusNotifier =
       ValueNotifier<CloudConnectionSnapshot>(
     const CloudConnectionSnapshot(state: CloudLinkState.disabled),
   );
+  Map<String, dynamic>? _lastPaymentMismatch;
 
   WebSocket? _socket;
   StreamSubscription<dynamic>? _socketSub;
@@ -405,6 +410,100 @@ class CloudSyncService {
     }
   }
 
+  static String _truncateText(Object? raw, {int maxLen = 280}) {
+    if (raw == null) return '';
+    final s = raw.toString().trim();
+    if (s.length <= maxLen) return s;
+    return '${s.substring(0, maxLen)}…';
+  }
+
+  static Map<String, dynamic>? _compactNotification(Map<String, dynamic>? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final out = <String, dynamic>{};
+    final pkg = _truncateText(raw['package'], maxLen: 80);
+    if (pkg.isNotEmpty) out['package'] = pkg;
+    final title = _truncateText(raw['title']);
+    if (title.isNotEmpty) out['title'] = title;
+    final text = _truncateText(raw['text']);
+    if (text.isNotEmpty) out['text'] = text;
+    final bigText = _truncateText(raw['bigText']);
+    if (bigText.isNotEmpty && bigText != text) out['bigText'] = bigText;
+    final subText = _truncateText(raw['subText'], maxLen: 120);
+    if (subText.isNotEmpty) out['subText'] = subText;
+    final category = _truncateText(raw['category'], maxLen: 40);
+    if (category.isNotEmpty) out['category'] = category;
+    final postTime = (raw['postTime'] as num?)?.toInt();
+    if (postTime != null && postTime > 0) out['postTime'] = postTime;
+    return out.isEmpty ? null : out;
+  }
+
+  /// Records the latest payment amount mismatch event and pushes it to Cloud immediately.
+  void recordPaymentMismatch(PaymentMismatchEvent event) {
+    _lastPaymentMismatch = {
+      'providerPackage': event.providerPackage,
+      'expectedYuan': double.parse(event.expectedYuan.toStringAsFixed(2)),
+      'parsedYuan': double.parse(event.parsedYuan.toStringAsFixed(2)),
+      'diffYuan': double.parse(event.diffYuan.toStringAsFixed(2)),
+      'combinedText': _truncateText(event.combinedText, maxLen: 320),
+      'timestampMs': DateTime.now().millisecondsSinceEpoch,
+    };
+    if (_settings.isCloudConfigured()) {
+      unawaited(sendHeartbeatOverSocket());
+    }
+  }
+
+  Future<Map<String, dynamic>> _buildNotificationDiagnostics() async {
+    var enabled = false;
+    Map<String, dynamic>? lastWechat;
+    Map<String, dynamic>? lastWechatPayment;
+    Map<String, dynamic>? lastAlipay;
+    Map<String, dynamic>? lastAlipayPayment;
+    final activeList = <Map<String, dynamic>>[];
+
+    try {
+      enabled = await _notificationListener.isEnabled();
+      final results = await Future.wait<dynamic>([
+        _notificationListener.getLatestWechatNotification(),
+        _notificationListener.getLatestWechatPaymentNotification(),
+        _notificationListener.getLatestAlipayNotification(),
+        _notificationListener.getLatestAlipayPaymentNotification(),
+        _notificationListener.getActiveWechatNotificationsSnapshot(),
+        _notificationListener.getActiveAlipayNotificationsSnapshot(),
+      ]);
+      lastWechat = _compactNotification(results[0] as Map<String, dynamic>?);
+      lastWechatPayment = _compactNotification(results[1] as Map<String, dynamic>?);
+      lastAlipay = _compactNotification(results[2] as Map<String, dynamic>?);
+      lastAlipayPayment = _compactNotification(results[3] as Map<String, dynamic>?);
+
+      final combinedActive = <Map<String, dynamic>>[
+        ...(results[4] as List<Map<String, dynamic>>),
+        ...(results[5] as List<Map<String, dynamic>>),
+      ];
+      combinedActive.sort((a, b) {
+        final ta = (a['postTime'] as num?)?.toInt() ?? 0;
+        final tb = (b['postTime'] as num?)?.toInt() ?? 0;
+        return tb.compareTo(ta);
+      });
+      for (final item in combinedActive.take(6)) {
+        final compact = _compactNotification(item);
+        if (compact != null) activeList.add(compact);
+      }
+    } catch (e) {
+      debugPrint('CloudSyncService notification diagnostics error: $e');
+    }
+
+    return {
+      'enabled': enabled,
+      'lastWechat': ?lastWechat,
+      'lastWechatPayment': ?lastWechatPayment,
+      'lastAlipay': ?lastAlipay,
+      'lastAlipayPayment': ?lastAlipayPayment,
+      if (activeList.isNotEmpty) 'activeSnapshot': activeList,
+      'lastMismatch': ?_lastPaymentMismatch,
+      'capturedAtMs': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
   Future<Map<String, dynamic>> _buildTelemetryPayload() async {
     final snapshot = await OtaSupervisorService.instance.getSnapshotStatus();
     final ownVer = snapshot['kioskOwnVersion'] is Map
@@ -416,6 +515,7 @@ class CloudSyncService {
     final sup = snapshot['supervisor'] is Map
         ? Map<String, dynamic>.from(snapshot['supervisor'] as Map)
         : <String, dynamic>{};
+    final notifDiag = await _buildNotificationDiagnostics();
 
     return {
       'agent': 'kiosk',
@@ -426,11 +526,13 @@ class CloudSyncService {
       'cartEmpty': kState['cartEmpty'] ?? true,
       'hasPendingPayment': kState['hasPendingPayment'] ?? false,
       'isForeground': kState['isForeground'] ?? true,
+      'notificationListenerBound': notifDiag['enabled'] == true,
       'ip': KioskServerService.instance.ipAddress ?? '',
       'extra': {
         'storeName': _settings.getStoreName(),
         'kioskId': _settings.getKioskId(),
         'lanPort': KioskServerService.instance.port,
+        'notifications': notifDiag,
       },
     };
   }
@@ -749,6 +851,14 @@ class CloudSyncService {
         case 'sync_qrs':
           final ok = await pullPaymentQrsFromCloud();
           await _ackCommand(id, ok ? 'succeeded' : 'failed', {'ok': ok});
+          return;
+        case 'fetch_diagnostics':
+          await sendHeartbeatOverSocket();
+          final diag = await _buildNotificationDiagnostics();
+          await _ackCommand(id, 'succeeded', {
+            'agent': 'kiosk',
+            'notifications': diag,
+          });
           return;
         case 'backup_now':
           final uploaded = await uploadBackupToCloud();

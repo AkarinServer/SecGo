@@ -2436,6 +2436,14 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
                       onPressed: () => _sendRemoteCommand('sync_qrs'),
                       child: const Text('同步收款码'),
                     ),
+                    OutlinedButton(
+                      onPressed: () async {
+                        await _sendRemoteCommand('fetch_diagnostics');
+                        await Future<void>.delayed(const Duration(milliseconds: 1200));
+                        await _refreshDevicesOnly();
+                      },
+                      child: const Text('拉取通知诊断'),
+                    ),
                     TextButton(
                       onPressed: () async {
                         final ok = await _confirmAction(
@@ -2463,6 +2471,8 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          _buildDeviceDiagnosticsCard(context, selectedDevice),
           const SizedBox(height: 16),
           ManagerSectionHeader(
             title: '指令记录',
@@ -2525,6 +2535,196 @@ class _CloudConsoleScreenState extends State<CloudConsoleScreen> {
             ),
         ],
       ],
+    );
+  }
+
+  Widget _buildDeviceDiagnosticsCard(BuildContext context, CloudDeviceInfo device) {
+    final p = ManagerPalette.of(context);
+    final dtFmt = DateFormat('MM-dd HH:mm:ss');
+    final extra = device.telemetry['extra'] is Map
+        ? Map<String, dynamic>.from(device.telemetry['extra'] as Map)
+        : const <String, dynamic>{};
+    final notif = extra['notifications'] is Map
+        ? Map<String, dynamic>.from(extra['notifications'] as Map)
+        : null;
+    final storage = extra['storageDiagnostics'] is Map
+        ? Map<String, dynamic>.from(extra['storageDiagnostics'] as Map)
+        : null;
+
+    String formatBytes(int bytes) {
+      if (bytes < 0) return '未知';
+      if (bytes >= 1024 * 1024 * 1024) {
+        return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+      }
+      if (bytes >= 1024 * 1024) {
+        return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+      }
+      if (bytes >= 1024) {
+        return '${(bytes / 1024).toStringAsFixed(0)} KB';
+      }
+      return '$bytes B';
+    }
+
+    String formatNotifSummary(Map<String, dynamic>? m) {
+      if (m == null || m.isEmpty) return '暂无捕获';
+      final parts = <String>[];
+      final postTime = (m['postTime'] as num?)?.toInt();
+      if (postTime != null && postTime > 0) {
+        parts.add('[${dtFmt.format(DateTime.fromMillisecondsSinceEpoch(postTime))}]');
+      }
+      final title = m['title']?.toString().trim() ?? '';
+      final text = m['text']?.toString().trim() ?? '';
+      final bigText = m['bigText']?.toString().trim() ?? '';
+      if (title.isNotEmpty) parts.add('标题: $title');
+      if (text.isNotEmpty) parts.add('内容: $text');
+      if (bigText.isNotEmpty && bigText != text) parts.add('展开: $bigText');
+      return parts.isEmpty ? '暂无内容' : parts.join(' · ');
+    }
+
+    Map<String, dynamic>? asMap(Object? raw) =>
+        raw is Map ? Map<String, dynamic>.from(raw) : null;
+
+    final lastWechatPay = asMap(notif?['lastWechatPayment']);
+    final lastWechat = asMap(notif?['lastWechat']);
+    final lastAlipayPay = asMap(notif?['lastAlipayPayment']);
+    final lastAlipay = asMap(notif?['lastAlipay']);
+    final lastMismatch = asMap(notif?['lastMismatch']);
+    final activeList = notif?['activeSnapshot'] is List
+        ? (notif!['activeSnapshot'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+
+    final otaFiles = storage?['otaFiles'] is List
+        ? (storage!['otaFiles'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+
+    Widget diagRow(String label, String value, {Color? accent}) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 96,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: accent ?? p.ink3,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Expanded(
+              child: SelectableText(
+                value,
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ManagerSurfaceCard(
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '收款通知 & 存储诊断',
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              if (notif != null || storage != null)
+                TextButton.icon(
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  label: const Text('复制 JSON'),
+                  onPressed: () async {
+                    final dump = const JsonEncoder.withIndent('  ').convert({
+                      'deviceId': device.deviceId,
+                      'notifications': ?notif,
+                      'storageDiagnostics': ?storage,
+                    });
+                    await Clipboard.setData(ClipboardData(text: dump));
+                    _toast('已复制诊断 JSON 到剪贴板');
+                  },
+                ),
+            ],
+          ),
+          if (notif == null && storage == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '终端尚未上报通知与存储诊断（升级到 v1.2.6+ 后自动上报，或点击上方「拉取通知诊断」）。',
+                style: TextStyle(color: p.ink3, fontSize: 12),
+              ),
+            )
+          else ...[
+            if (notif != null) ...[
+              diagRow('微信收款', formatNotifSummary(lastWechatPay), accent: p.wechat),
+              if (lastWechat != null &&
+                  formatNotifSummary(lastWechat) != formatNotifSummary(lastWechatPay))
+                diagRow('微信最近', formatNotifSummary(lastWechat), accent: p.wechat),
+              diagRow('支付宝收款', formatNotifSummary(lastAlipayPay), accent: p.alipay),
+              if (lastAlipay != null &&
+                  formatNotifSummary(lastAlipay) != formatNotifSummary(lastAlipayPay))
+                diagRow('支付宝最近', formatNotifSummary(lastAlipay), accent: p.alipay),
+              if (lastMismatch != null)
+                diagRow(
+                  '金额不符',
+                  '应收 ¥${lastMismatch['expectedYuan']} / 实收 ¥${lastMismatch['parsedYuan']} '
+                      '(${lastMismatch['providerPackage'] ?? ''}) · 原文: ${lastMismatch['combinedText'] ?? ''}',
+                  accent: p.warn,
+                ),
+              if (activeList.isNotEmpty)
+                diagRow(
+                  '状态栏快照',
+                  activeList
+                      .map((item) {
+                        final pkg = item['package'] == 'com.tencent.mm' ? '微信' : '支付宝';
+                        return '[$pkg] ${formatNotifSummary(item)}';
+                      })
+                      .join('\n'),
+                ),
+            ],
+            if (storage != null) ...[
+              if (notif != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1, color: p.line)),
+              diagRow(
+                'Supervisor',
+                'files ${formatBytes((storage['supervisorFilesBytes'] as num?)?.toInt() ?? -1)} · '
+                    'cache ${formatBytes((storage['supervisorCacheBytes'] as num?)?.toInt() ?? -1)} · '
+                    'ROM OTA: ${storage['systemOtaState'] ?? 'idle'}'
+                    '${(storage['systemOtaError']?.toString().isNotEmpty ?? false) ? ' (${storage['systemOtaError']})' : ''}',
+                accent: p.info,
+              ),
+              if (otaFiles.isNotEmpty)
+                diagRow(
+                  'OTA 目录文件',
+                  otaFiles
+                      .map((f) => '${f['dir']}/${f['name']} (${formatBytes((f['bytes'] as num?)?.toInt() ?? 0)})')
+                      .join('\n'),
+                ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 

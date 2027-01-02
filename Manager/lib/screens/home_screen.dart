@@ -9,6 +9,7 @@ import 'package:manager/screens/kiosk_ota_screen.dart';
 import 'package:manager/screens/kiosk_store_config_screen.dart';
 import 'package:manager/screens/product_list_screen.dart';
 import 'package:manager/screens/qr_upload_screen.dart';
+import 'package:manager/screens/settings_screen.dart';
 import 'package:manager/screens/sync_kiosk_screen.dart';
 import 'package:manager/services/cloud_auth_service.dart';
 import 'package:manager/services/cloud_local_sync_service.dart';
@@ -410,6 +411,14 @@ class _HomeScreenState extends State<HomeScreen> {
             title: ManagerBrandMark(title: storeName),
             actions: [
               const ManagerThemeToggleButton(),
+              IconButton(
+                icon: const Icon(Icons.settings_outlined, size: 20),
+                tooltip: '设置',
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                ),
+              ),
               IconButton(
                 icon: const Icon(Icons.refresh_rounded, size: 20),
                 tooltip: '刷新',

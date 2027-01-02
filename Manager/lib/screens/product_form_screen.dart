@@ -5,6 +5,7 @@ import 'package:lpinyin/lpinyin.dart';
 import 'package:manager/db/database_helper.dart';
 import 'package:manager/l10n/app_localizations.dart';
 import 'package:manager/models/product.dart';
+import 'package:manager/screens/settings_screen.dart';
 import 'package:manager/services/api_service.dart';
 import 'package:manager/services/cloud_auth_service.dart';
 import 'package:manager/services/cloud_local_sync_service.dart';
@@ -120,7 +121,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       }
     }
 
-    product ??= await _apiService.getProduct(barcode);
+    BarcodeLookupOutcome? externalOutcome;
+    if (product == null) {
+      externalOutcome = await _apiService.lookupProduct(barcode);
+      product = externalOutcome.product;
+    }
 
     if (product != null && mounted) {
       _loadedProduct = hasLocalOrKioskPrice ? product : null;
@@ -138,6 +143,28 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         _costPriceController.text = '';
         _stockController.text = '';
       }
+    } else if (externalOutcome != null &&
+        externalOutcome.message != null &&
+        mounted &&
+        widget.initialBarcode == null) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(externalOutcome.message!),
+          action: externalOutcome.status == BarcodeLookupStatus.missingAppCode
+              ? SnackBarAction(
+                  label: '去设置',
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                    );
+                  },
+                )
+              : null,
+        ),
+      );
     }
     if (mounted) {
       setState(() => _isLoading = false);
@@ -453,7 +480,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                                   (value == null || value.trim().isEmpty) ? l10n.barcodeRequired : null,
                             ),
                           ),
-                          if (widget.initialBarcode == null && _isDesktop)
+                          if (widget.initialBarcode == null)
                             IconButton(
                               tooltip: '查询条码商品信息',
                               icon: const Icon(Icons.search),
@@ -466,6 +493,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                             ),
                           if (widget.initialBarcode == null && !_isDesktop)
                             IconButton(
+                              tooltip: l10n.scanBarcode,
                               icon: const Icon(Icons.qr_code_scanner),
                               onPressed: !_isSaving ? _scanBarcode : null,
                             ),

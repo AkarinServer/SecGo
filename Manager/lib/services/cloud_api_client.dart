@@ -7,6 +7,18 @@ import 'package:manager/models/product.dart';
 import 'package:manager/services/cloud_auth_service.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+class CloudBarcodeLookupResult {
+  final int statusCode;
+  final Product? product;
+  final String? error;
+
+  const CloudBarcodeLookupResult({
+    required this.statusCode,
+    this.product,
+    this.error,
+  });
+}
+
 class CloudDeviceInfo {
   final String deviceId;
   final String storeId;
@@ -430,35 +442,58 @@ class CloudApiClient {
 
   // ==================== Barcode Proxy (AliCloud cached on CloudServer) ====================
 
-  Future<Product?> lookupBarcode(String barcode) async {
+  Future<CloudBarcodeLookupResult> lookupBarcodeDetailed(String barcode) async {
     final s = _auth.session;
-    if (s == null) return null;
+    if (s == null) {
+      return const CloudBarcodeLookupResult(statusCode: 401, error: '未登录云端');
+    }
     try {
       final uri = Uri.parse('${s.baseUrl}/api/barcode/${Uri.encodeComponent(barcode.trim())}');
       final resp = await _client
           .get(uri, headers: _authHeaders(s))
           .timeout(const Duration(seconds: 10));
-      if (resp.statusCode != 200) return null;
+      if (resp.statusCode != 200) {
+        String? serverErr;
+        try {
+          final parsed = jsonDecode(resp.body);
+          if (parsed is Map && parsed['error'] != null) {
+            serverErr = parsed['error'].toString();
+          }
+        } catch (_) {}
+        return CloudBarcodeLookupResult(statusCode: resp.statusCode, error: serverErr);
+      }
       final data = jsonDecode(resp.body);
-      if (data is! Map) return null;
+      if (data is! Map) {
+        return const CloudBarcodeLookupResult(statusCode: 502, error: '云端返回格式异常');
+      }
       final name = data['name']?.toString().trim() ?? '';
-      if (name.isEmpty) return null;
+      if (name.isEmpty) {
+        return const CloudBarcodeLookupResult(statusCode: 404, error: '云端未查到该条码商品信息');
+      }
       final now = DateTime.now().millisecondsSinceEpoch;
-      return Product(
-        barcode: barcode.trim(),
-        name: name,
-        price: (data['price'] as num?)?.toDouble() ?? 0.0,
-        lastUpdated: now,
-        metaUpdatedAt: now,
-        stockUpdatedAt: now,
-        brand: data['brand']?.toString(),
-        size: data['size']?.toString(),
-        type: data['type']?.toString(),
+      return CloudBarcodeLookupResult(
+        statusCode: 200,
+        product: Product(
+          barcode: barcode.trim(),
+          name: name,
+          price: (data['price'] as num?)?.toDouble() ?? 0.0,
+          lastUpdated: now,
+          metaUpdatedAt: now,
+          stockUpdatedAt: now,
+          brand: data['brand']?.toString(),
+          size: data['size']?.toString(),
+          type: data['type']?.toString(),
+        ),
       );
     } catch (e) {
       debugPrint('CloudApiClient lookupBarcode error: $e');
-      return null;
+      return CloudBarcodeLookupResult(statusCode: 0, error: e.toString());
     }
+  }
+
+  Future<Product?> lookupBarcode(String barcode) async {
+    final result = await lookupBarcodeDetailed(barcode);
+    return result.product;
   }
 
   // ==================== Fleet & Pairing ====================

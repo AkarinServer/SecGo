@@ -97,7 +97,14 @@ export async function lookupAliCloudBarcode(
       : null) ??
     root;
 
-  const name = pickString(body, ["goodsName", "name", "productName", "title", "description"]);
+  const name = pickString(body, [
+    "ItemName",
+    "goodsName",
+    "name",
+    "productName",
+    "title",
+    "description",
+  ]);
   if (!name) {
     return { ok: false, status: 404, error: "Product not found in external catalog" };
   }
@@ -107,10 +114,10 @@ export async function lookupAliCloudBarcode(
     data: {
       barcode: clean,
       name,
-      price: pickNumber(body, ["price", "standardPrice", "retailPrice"]),
-      brand: pickString(body, ["trademark", "brand", "manuName"]),
-      size: pickString(body, ["spec", "size", "specification"]),
-      type: pickString(body, ["goodsType", "type", "category"]),
+      price: pickNumber(body, ["price", "standardPrice", "retailPrice", "Price", "SuggestedPrice"]),
+      brand: pickString(body, ["BrandName", "trademark", "brand", "manuName"]),
+      size: pickString(body, ["ItemSpecification", "spec", "size", "specification"]),
+      type: pickString(body, ["ItemClassName", "goodsType", "type", "category"]),
       source: "alicloud",
     },
   };
